@@ -1,0 +1,71 @@
+// Shared browser setup. Test files run in parallel, each with its own browser and server.
+import { after, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { serve } from './serve.mjs';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+let server, url, browser;
+
+before(async () => {
+  server = await serve();
+  url = `http://localhost:${server.address().port}/`;
+  browser = await chromium.launch({
+    args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream=device-count=2'],
+  });
+});
+after(async () => { await browser?.close(); server?.close(); });
+
+// Opens the app on a phone-sized screen; `init` runs in the page before the app does.
+export async function open(t, { init, start = true, viewport = { width: 393, height: 852 }, ...options } = {}) {
+  const context = await browser.newContext({ viewport, hasTouch: true, ...options });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  t.after(() => assert.deepEqual(errors, []));
+  // Record every stream so tests can check that cameras are released.
+  await page.addInitScript(() => {
+    window.streams = [];
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (c) => {
+      const s = await real(c);
+      window.streams.push({ constraints: c, track: s.getVideoTracks()[0] });
+      return s;
+    };
+  });
+  if (init) await page.addInitScript(init);
+  await page.goto(url);
+  if (start) {
+    const button = page.getByRole('button', { name: 'Start camera' });
+    const live = page.locator('body[data-camera="live"]');
+    await button.or(live).first().waitFor();
+    if (await button.isVisible()) await button.click();
+    await live.waitFor();
+  }
+  return page;
+}
+export const btn = (page, name) => page.getByRole('button', { name, exact: true });
+export async function shoot(page, n = 1) {
+  for (let i = 0; i < n; i++) {
+    const before = Number(await page.locator('body').getAttribute('data-photos'));
+    await btn(page, 'Take photo').click();
+    await page.locator(`body[data-photos="${before + 1}"]`).waitFor();
+  }
+}
+// Mean colour and size of the newest saved photo.
+export const newest = (page) => page.evaluate(async () => {
+  const db = await new Promise((ok) => { const r = indexedDB.open('party-cam'); r.onsuccess = () => ok(r.result); });
+  const all = await new Promise((ok) => { const r = db.transaction('photos').objectStore('photos').getAll(); r.onsuccess = () => ok(r.result); });
+  db.close();
+  const p = all.sort((a, b) => b.createdAt - a.createdAt)[0];
+  const bmp = await createImageBitmap(p.blob);
+  const c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+  c.drawImage(bmp, 0, 0);
+  const d = c.getImageData(0, 0, bmp.width, bmp.height).data;
+  const sum = [0, 0, 0];
+  for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += d[i + k];
+  const [r, g, b] = sum.map((v) => v / (d.length / 4));
+  return { width: bmp.width, height: bmp.height, r, g, b, facing: p.facing, type: p.blob.type };
+});

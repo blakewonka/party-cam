@@ -1,0 +1,13 @@
+{
+  "name": "party-cam",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node tests/serve.mjs",
+    "test": "node --test --test-concurrency=4 tests/*.test.mjs",
+    "test:unit": "node --test tests/unit.test.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}
