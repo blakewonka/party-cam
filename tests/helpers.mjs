@@ -1,23 +1,55 @@
-// Shared browser setup. Test files run in parallel, each with its own browser and server.
+// Shared browser setup; needs `npm run build` first. Test files run in parallel, each with its own browser and server.
 import { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { serve } from './serve.mjs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createApp } from '../server/app.ts';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-let server, url, browser;
+export const PASSWORD = 'test-password';
+let server, app, dataDir, url, browser;
 
 before(async () => {
-  server = await serve();
+  dataDir = mkdtempSync(join(tmpdir(), 'party-cam-'));
+  app = createApp({ dataDir, password: PASSWORD, distDir: fileURLToPath(new URL('../dist', import.meta.url)) });
+  server = createServer(app.handler);
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   url = `http://localhost:${server.address().port}/`;
   browser = await chromium.launch({
     args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream=device-count=2'],
   });
 });
-after(async () => { await browser?.close(); server?.close(); });
+after(async () => {
+  await browser?.close();
+  server?.closeAllConnections();
+  server?.close();
+  app?.close();
+  rmSync(dataDir, { recursive: true });
+});
+
+/** The dashboard in its own browser session, logged in unless `password` is null. */
+export async function openHost(t, { password = PASSWORD, ...options } = {}) {
+  const context = await browser.newContext(options);
+  t.after(() => context.close());
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  t.after(() => assert.deepEqual(errors, []));
+  await page.goto(`${url}host-dashboard`);
+  if (password !== null) {
+    await page.getByLabel('Password').fill(password);
+    await page.getByRole('button', { name: 'Log in' }).click();
+  }
+  return page;
+}
 
 // Opens the app on a phone-sized screen; `init` runs in the page before the app does.
-export async function open(t, { init, start = true, viewport = { width: 393, height: 852 }, ...options } = {}) {
+export async function open(t, { init, start = true, name = '', viewport = { width: 393, height: 852 }, ...options } = {}) {
   const context = await browser.newContext({ viewport, hasTouch: true, ...options });
   t.after(() => context.close());
   const page = await context.newPage();
@@ -41,11 +73,15 @@ export async function open(t, { init, start = true, viewport = { width: 393, hei
     const button = page.getByRole('button', { name: 'Start camera' });
     const live = page.locator('body[data-camera="live"]');
     await button.or(live).first().waitFor();
-    if (await button.isVisible()) await button.click();
+    if (await button.isVisible()) {
+      await page.getByLabel(/your name/i).fill(name);
+      await button.click();
+    }
     await live.waitFor();
   }
   return page;
 }
+export const mode = (page, name) => page.getByRole('radio', { name });
 export const btn = (page, name) => page.getByRole('button', { name, exact: true });
 export async function shoot(page, n = 1) {
   for (let i = 0; i < n; i++) {

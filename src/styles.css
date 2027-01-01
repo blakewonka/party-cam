@@ -1,0 +1,15 @@
+@import "tailwindcss";
+/* The same list as @openai/apps-sdk-ui/css, without its math styles: those load fonts from OpenAI's servers. */
+@import "../node_modules/@openai/apps-sdk-ui/dist/es/styles/base.css";
+@import "../node_modules/@openai/apps-sdk-ui/dist/es/styles/variables-primitive.css";
+@import "../node_modules/@openai/apps-sdk-ui/dist/es/styles/variables-semantic.css";
+@import "../node_modules/@openai/apps-sdk-ui/dist/es/styles/variables-components.css";
+@import "../node_modules/@openai/apps-sdk-ui/dist/es/styles/tailwind-utilities.css";
+@import "../node_modules/@openai/apps-sdk-ui/dist/es/styles/globals.css";
+@source "../node_modules/@openai/apps-sdk-ui";
+
+@layer base {
+  html, body, #root { min-height: 100%; margin: 0; }
+  body { background: var(--color-surface); -webkit-tap-highlight-color: transparent; }
+  :focus-visible { outline-offset: 3px; }
+}

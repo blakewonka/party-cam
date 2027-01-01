@@ -1,6 +1,6 @@
 // Draws a cropped, brightness-adjusted video frame with WebGL. The preview and the
 // saved photo use the same code, so they always look alike.
-import { cropRect } from './logic.js';
+import { cropRect } from './logic.ts';
 
 const VERTEX = `
 attribute vec2 p; uniform vec4 crop; uniform float mirror; varying vec2 uv;
@@ -17,11 +17,19 @@ void main() {
   gl_FragColor = vec4(pow(min(linear, 1.), vec3(1. / 2.2)), 1.);
 }`;
 
+/** How a frame is shown; zoom is the crop, ev the brightness in stops. */
+export interface Look { aspect: number; zoom: number; ev: number; mirror: boolean }
+
 export class Renderer {
-  constructor(canvas) {
+  canvas: HTMLCanvasElement;
+  gl: WebGLRenderingContext;
+  uniforms!: Record<string, WebGLUniformLocation | null>;
+
+  constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    this.gl = canvas.getContext('webgl', { alpha: false, antialias: false, preserveDrawingBuffer: true });
-    if (!this.gl) throw new DOMException('WebGL is unavailable', 'NotSupportedError');
+    const gl = canvas.getContext('webgl', { alpha: false, antialias: false, preserveDrawingBuffer: true });
+    if (!gl) throw new DOMException('WebGL is unavailable', 'NotSupportedError');
+    this.gl = gl;
     canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
     canvas.addEventListener('webglcontextrestored', () => this.#setup());
     this.#setup();
@@ -30,8 +38,8 @@ export class Renderer {
   #setup() {
     const gl = this.gl;
     const program = gl.createProgram();
-    for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
-      const shader = gl.createShader(type);
+    for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]] as const) {
+      const shader = gl.createShader(type)!;
       gl.shaderSource(shader, source);
       gl.compileShader(shader);
       gl.attachShader(program, shader);
@@ -44,14 +52,14 @@ export class Renderer {
     gl.enableVertexAttribArray(p);
     gl.vertexAttribPointer(p, 2, gl.FLOAT, false, 0, 0);
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-    for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) {
+    for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]] as const) {
       gl.texParameteri(gl.TEXTURE_2D, k, v);
     }
     this.uniforms = Object.fromEntries(['crop', 'mirror', 'gain'].map((n) => [n, gl.getUniformLocation(program, n)]));
   }
 
   /** Draws at the given width, or at full source resolution when it is omitted. */
-  draw(video, { aspect, zoom, ev, mirror }, width) {
+  draw(video: HTMLVideoElement, { aspect, zoom, ev, mirror }: Look, width?: number) {
     const { videoWidth: vw, videoHeight: vh } = video;
     if (!vw || !vh || this.gl.isContextLost()) return false;
     const crop = cropRect(vw, vh, aspect, zoom);

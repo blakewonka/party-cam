@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cropRect, planZoom, lensFor, nativeZoom, digitalZoom, formatZoom, formatDuration, videoSize, photoName } from '../js/logic.js';
+import { cropRect, planZoom, lensFor, nativeZoom, digitalZoom, formatZoom, videoSize } from '../src/engine/logic.ts';
+import { formatBytes, formatDuration, mediaName } from '../src/shared/media.ts';
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 0.02, `${a} is not near ${b}`);
 
@@ -62,8 +63,11 @@ test('video size keeps the shape, stays even and is at most 1080 across', () => 
 test('formats durations', () => {
   assert.deepEqual([0, 5900, 65_000, 600_000].map(formatDuration), ['0:00', '0:05', '1:05', '10:00']);
 });
+test('formats file sizes', () => {
+  assert.deepEqual([900, 2_500_000, 3_200_000_000].map(formatBytes), ['1 KB', '2.5 MB', '3.2 GB']);
+});
 test('photo names sort by capture time and stay unique', () => {
   const at = new Date(2026, 0, 2, 3, 4, 5).getTime();
-  assert.equal(photoName({ createdAt: at, id: 'abcdef12-x' }), 'party-cam-20260102-030405-abcd.jpg');
-  assert.match(photoName({ createdAt: at, id: 'abcdef12-x', blob: { type: 'video/mp4' } }), /\.mp4$/);
+  assert.equal(mediaName({ createdAt: at, id: 'abcdef12-x', type: 'image/jpeg' }), 'party-cam-20260102-030405-abcd.jpg');
+  assert.match(mediaName({ createdAt: at, id: 'abcdef12-x', type: 'video/mp4' }), /\.mp4$/);
 });

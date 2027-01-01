@@ -29,7 +29,7 @@ test('selected photos can be deleted after confirming', async (t) => {
   await page.locator('#grid button').nth(1).click();
   await page.getByText('2 selected').waitFor();
   await btn(page, 'Delete selected').click();
-  await btn(page, 'Cancel').click();
+  await btn(page.getByRole('dialog'), 'Cancel').click();
   assert.equal(await page.locator('#grid button').count(), 3);
   await btn(page, 'Delete selected').click();
   await btn(page, 'Delete').click();

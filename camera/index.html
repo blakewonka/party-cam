@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -7,96 +7,9 @@
 <meta name="color-scheme" content="dark">
 <title>Party Cam</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="../styles.css">
-<script type="module" src="../js/app.js"></script>
 </head>
-<body data-camera="idle" data-mode="photo">
-
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <defs>
-    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 4.500 7.500 12l7.500 7.500" class="line"/></symbol>
-    <symbol id="i-select" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3" class="line"/><path d="m8 12.5 2.8 3L16 9" class="line"/></symbol>
-    <symbol id="i-camera" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M8.7 4.6A2 2 0 0 1 10.200 4h3.600a2 2 0 0 1 1.500.6L16.600 6H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3.400ZM12 8.500a4.300 4.300 0 1 0 0 8.600 4.300 4.300 0 0 0 0-8.600Z"/></symbol>
-    <symbol id="i-bolt" viewBox="0 0 24 24"><path fill="currentColor" d="M13.500 2 5 13.400h5.700L9.500 22 19 10h-6.300Z"/></symbol>
-    <symbol id="i-bolt-off" viewBox="0 0 24 24"><path fill="currentColor" d="M13.500 2 5 13.400h5.700L9.500 22 19 10h-6.300Z"/><path d="m3.500 3.500 17 17" stroke="#262626" stroke-width="5"/><path d="m3.500 3.500 17 17" class="line"/></symbol>
-    <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.500" r="7.500" class="line"/><path d="M12 13.500V9.500M9.500 2.800h5M18.200 6.300l1.300 1.300" class="line"/></symbol>
-    <symbol id="i-flip" viewBox="0 0 24 24"><path d="M20 10a8.300 8.300 0 0 0-15-2.500M4 14a8.300 8.300 0 0 0 15 2.500M4.500 3v5h5M19.500 21v-5h-5" class="line"/></symbol>
-    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.300" fill="currentColor"/><path d="M12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400" class="line"/></symbol>
-    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3M7.500 7 12 2.800 16.500 7M8 10.500H5.500V21h13V10.500H16" class="line"/></symbol>
-    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7.500 11l4.500 4.300 4.500-4.300M4.500 20.500h15" class="line"/></symbol>
-    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 6.500h16M9 6.500V3.500h6v3M6 6.500 7 21h10l1-14.500M10 10.500v6.500M14 10.500v6.500" class="line"/></symbol>
-    <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19" class="line"/></symbol>
-    <symbol id="i-photos" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3" class="line"/><path d="m4 17 5-5 4 4 2.500-2.500L20 18" class="line"/><circle cx="15.500" cy="8.800" r="1.500" fill="currentColor"/></symbol>
-  </defs>
-</svg>
-
-<main id="camera" aria-label="Camera">
-  <div id="frame">
-    <video id="video" playsinline muted aria-hidden="true" tabindex="-1"></video>
-    <canvas id="preview" role="img" aria-label="Live camera preview"></canvas>
-    <div id="glow"></div>
-    <div id="shade"></div>
-
-    <div id="focus" hidden><i></i><div><svg><use href="#i-sun"/></svg></div></div>
-    <div id="zoom" hidden></div>
-    <div id="clock" role="timer" hidden></div>
-    <div id="countdown" aria-live="assertive"></div>
-
-    <div id="notice">
-      <h1>Party Cam</h1>
-      <p>Take photos and videos right from your browser. They stay on this phone.</p>
-      <button id="start" class="primary">Start camera</button>
-    </div>
-  </div>
-
-  <div id="controls">
-    <div id="bar">
-      <button id="flash" aria-label="Flash off" aria-pressed="false" disabled><svg><use href="#i-bolt-off"/></svg></button>
-      <button id="shutter" aria-label="Take photo" disabled></button>
-      <button id="timer" aria-label="Timer off" disabled><svg><use href="#i-timer"/></svg><span></span></button>
-      <button id="last" aria-label="Open gallery"><svg><use href="#i-photos"/></svg></button>
-      <div id="modes" role="group" aria-label="Camera mode">
-        <button data-mode="video" aria-pressed="false">VIDEO</button>
-        <button data-mode="photo" aria-pressed="true">PHOTO</button>
-      </div>
-      <button id="flip" aria-label="Switch to front camera" disabled><svg><use href="#i-flip"/></svg></button>
-    </div>
-  </div>
-</main>
-
-<section id="gallery" aria-label="Gallery" hidden>
-  <header>
-    <button id="back" class="round" aria-label="Back"><svg><use href="#i-back"/></svg></button>
-    <button id="select" class="round" aria-label="Select photos" aria-pressed="false"><svg><use href="#i-select"/></svg><span>Select photos</span></button>
-  </header>
-  <div id="grid"></div>
-  <p id="empty" hidden>No photos yet</p>
-  <button id="to-camera" aria-label="Back to camera"><svg><use href="#i-camera"/></svg></button>
-  <div id="selection" hidden>
-    <span aria-live="polite"></span>
-    <button data-act="share" class="round" aria-label="Share selected"><svg><use href="#i-share"/></svg></button>
-    <button data-act="download" class="round" aria-label="Download selected"><svg><use href="#i-download"/></svg></button>
-    <button data-act="delete" class="round" aria-label="Delete selected"><svg><use href="#i-trash"/></svg></button>
-  </div>
-</section>
-
-<dialog id="viewer" aria-label="Photo">
-  <button data-act="close" class="round" aria-label="Close photo"><svg><use href="#i-close"/></svg></button>
-  <img alt="">
-  <video controls playsinline hidden></video>
-  <footer>
-    <button data-act="share" class="round" aria-label="Share photo"><svg><use href="#i-share"/></svg></button>
-    <button data-act="download" class="round" aria-label="Download photo"><svg><use href="#i-download"/></svg></button>
-    <button data-act="delete" class="round" aria-label="Delete photo"><svg><use href="#i-trash"/></svg></button>
-  </footer>
-</dialog>
-
-<dialog id="confirm" class="sheet" aria-labelledby="confirm-text">
-  <p id="confirm-text"></p>
-  <form method="dialog"><button value="" autofocus>Cancel</button><button value="yes" class="danger">Delete</button></form>
-</dialog>
-
-<div id="screen-flash" hidden></div>
-<div id="toast" role="status"></div>
+<body>
+<div id="root"></div>
+<script type="module" src="/src/camera/main.tsx"></script>
 </body>
 </html>

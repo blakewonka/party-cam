@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { open, btn } from './helpers.mjs';
+import { open, btn, mode } from './helpers.mjs';
 
 async function film(page, ms = 1500) {
-  await btn(page, 'VIDEO').click();
+  await mode(page, 'VIDEO').click();
   await btn(page, 'Start recording').click();
   await btn(page, 'Stop recording').waitFor();
   await page.waitForTimeout(ms);
@@ -25,13 +25,13 @@ test('records a video with sound that plays in the gallery', async (t) => {
   assert.ok(Math.abs(saved.width / saved.height - 0.75) < 0.01);
   await btn(page, 'Open gallery').click();
   await page.locator('#grid button', { hasText: /^0:0[1-9]$/ }).click();
-  await page.waitForFunction(() => document.querySelector('#viewer video').videoWidth > 0);
+  await page.waitForFunction(() => document.querySelector('#viewer video')?.videoWidth > 0);
   await btn(page, 'Delete video').waitFor();
 });
 
 test('other buttons are locked while recording and unlocked after', async (t) => {
   const page = await open(t);
-  await btn(page, 'VIDEO').click();
+  await mode(page, 'VIDEO').click();
   await btn(page, 'Start recording').click();
   await btn(page, 'Stop recording').waitFor();
   for (const id of ['#last', '#flip', '#timer', '#flash']) assert.ok(await page.locator(id).isDisabled(), id);
@@ -54,7 +54,7 @@ test('without a microphone it records silently and says so', async (t) => {
 
 test('leaving the page saves the video so far', async (t) => {
   const page = await open(t);
-  await btn(page, 'VIDEO').click();
+  await mode(page, 'VIDEO').click();
   await btn(page, 'Start recording').click();
   await btn(page, 'Stop recording').waitFor();
   await page.waitForTimeout(1200);
@@ -70,7 +70,7 @@ test('a recording the browser ends by itself is saved and explained', async (t) 
     const Real = window.MediaRecorder;
     window.MediaRecorder = class extends Real { constructor(...args) { super(...args); window.recorder = this; } };
   } });
-  await btn(page, 'VIDEO').click();
+  await mode(page, 'VIDEO').click();
   await btn(page, 'Start recording').click();
   await btn(page, 'Stop recording').waitFor();
   await page.waitForTimeout(1200);
@@ -86,9 +86,9 @@ test('a video still being saved appears in an already open gallery', async (t) =
     const add = IDBObjectStore.prototype.add;
     const stop = MediaRecorder.prototype.stop;
     MediaRecorder.prototype.stop = function () { setTimeout(() => stop.call(this), 1000); };
-    IDBObjectStore.prototype.add = function (...args) { window.savedInGallery = !document.querySelector('#gallery').hidden; return add.apply(this, args); };
+    IDBObjectStore.prototype.add = function (...args) { window.savedInGallery = !!document.querySelector('#gallery'); return add.apply(this, args); };
   } });
-  await btn(page, 'VIDEO').click();
+  await mode(page, 'VIDEO').click();
   await btn(page, 'Start recording').click();
   await btn(page, 'Stop recording').waitFor();
   await page.waitForTimeout(1200);

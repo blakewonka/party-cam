@@ -1,22 +1,29 @@
 // Owns the video stream: only one camera is ever open, and stale requests are discarded.
+import type { Facing } from '../shared/media.ts';
 
 const VIDEO = { width: { ideal: 2560 }, height: { ideal: 1920 }, frameRate: { ideal: 30 } };
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Camera features that browsers have but TypeScript doesn't know yet. */
+interface Capabilities extends MediaTrackCapabilities { zoom?: { min: number; max: number }; torch?: boolean; focusMode?: string[]; whiteBalanceMode?: string[] }
+type Settings = Record<string, unknown>;
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class Camera {
   #request = 0;
-  #settings = {}; // zoom, light and focus asked for so far
-  track = null;
-  facing = 'environment';
-  mainId = null;
+  #settings: Settings = {}; // zoom, light and focus asked for so far
+  track: MediaStreamTrack | null = null;
+  facing: Facing = 'environment';
+  mainId: string | undefined;
+  video: HTMLVideoElement;
+  onEnded: () => void;
 
-  constructor(video, onEnded) {
+  constructor(video: HTMLVideoElement, onEnded: () => void) {
     this.video = video;
     this.onEnded = onEnded;
   }
 
   /** Opens a camera. Resolves false if a newer request or stop() replaced this one. */
-  async open({ facing = this.facing, deviceId, lens = false } = {}) {
+  async open({ facing = this.facing, deviceId, lens = false }: { facing?: Facing; deviceId?: string; lens?: boolean } = {}) {
     this.stop();
     const request = this.#request;
     if (!navigator.mediaDevices?.getUserMedia) throw new DOMException('No camera API', 'NotSupportedError');
@@ -49,15 +56,15 @@ export class Camera {
   }
 
   /** Cameras normally balance color themselves; this fixes one left on a manual setting. */
-  async #autoColor(track) {
-    if (!track.getCapabilities?.().whiteBalanceMode?.includes?.('continuous')) return;
-    if (track.getSettings().whiteBalanceMode === 'continuous') return;
+  async #autoColor(track: MediaStreamTrack) {
+    if (!(track.getCapabilities?.() as Capabilities | undefined)?.whiteBalanceMode?.includes?.('continuous')) return;
+    if ((track.getSettings() as Settings).whiteBalanceMode === 'continuous') return;
     await this.#apply({ whiteBalanceMode: 'continuous' }).catch(() => {});
   }
 
   /** Opens the camera facing the other way. */
   async flip() {
-    const facing = this.facing === 'user' ? 'environment' : 'user';
+    const facing: Facing = this.facing === 'user' ? 'environment' : 'user';
     // Webcams don't report a direction, so facingMode alone could reopen the same one.
     const reported = this.track?.getSettings().facingMode;
     const other = reported ? null : (await this.devices()).find((d) => d.deviceId !== this.mainId);
@@ -77,27 +84,27 @@ export class Camera {
     } catch { return []; }
   }
 
-  get capabilities() { return this.track?.getCapabilities?.() ?? {}; }
+  get capabilities() { return (this.track?.getCapabilities?.() ?? {}) as Capabilities; }
 
   /** Constraints replace earlier ones, so everything asked for so far is sent each time. */
-  async #apply(change) {
+  async #apply(change: Settings) {
     const before = this.#settings;
     const settings = { ...before, ...change };
     for (const key of Object.keys(settings)) if (settings[key] === undefined) delete settings[key];
     this.#settings = settings;
     try {
-      await this.track?.applyConstraints({ advanced: [settings] });
+      await this.track?.applyConstraints({ advanced: [settings as MediaTrackConstraintSet] });
     } catch (error) {
       if (this.#settings === settings) this.#settings = before;
       throw error;
     }
   }
 
-  async torch(on) {
+  async torch(on: boolean) {
     try { await this.#apply({ torch: on }); } catch { /* the light just stays as it is */ }
   }
 
-  async zoom(value) {
+  async zoom(value: number) {
     try { await this.#apply({ zoom: value }); return true; } catch { return false; }
   }
 
@@ -105,16 +112,16 @@ export class Camera {
    * Focuses on a point (0–1 across the video), or goes back to automatic without one.
    * Few browsers allow this; elsewhere it does nothing.
    */
-  async focus(point) {
+  async focus(point: { x: number; y: number } | null) {
     const modes = this.capabilities.focusMode;
     if (!modes?.includes?.('single-shot') || !modes.includes('continuous')) return;
-    if (!navigator.mediaDevices.getSupportedConstraints().pointsOfInterest) return;
+    if (!(navigator.mediaDevices.getSupportedConstraints() as Settings).pointsOfInterest) return;
     const focus = point ? { pointsOfInterest: [point], focusMode: 'single-shot' } : { pointsOfInterest: undefined, focusMode: 'continuous' };
     await this.#apply(focus).catch(() => {});
   }
 
   /** Runs `take` with the back light on, always turning it off again. */
-  async withTorch(take) {
+  async withTorch<T>(take: () => Promise<T>) {
     try {
       await this.#apply({ torch: true });
       await wait(450); // let auto-exposure settle
