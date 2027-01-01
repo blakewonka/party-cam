@@ -1,10 +1,17 @@
 # party-cam
 
-A party camera that runs in the browser. Guests take photos and videos at `/camera`; the host sees them all at `/host-dashboard`.
+A party camera that runs in the browser. Every party has its own code, and everything is kept apart by party.
+
+| Who | Address | What they do |
+|---|---|---|
+| Guest | `/camera/<code>` | Takes photos and videos |
+| Host | `/host-dashboard/<code>` | Sees everything from their party, with its password |
+| Organizer | `/organizer` | Creates, edits, opens, closes and watches all parties |
 
 - **Camera:** front and back cameras, flash, timer, pinch to zoom, tap and slide up or down for brightness, automatic color, and a gallery on the phone.
-- **Sharing:** everything a guest takes is kept on their phone and sent to the host in the background, also after being offline. Guests are told this before they start. Deleting a photo takes it back from the host too.
-- **Dashboard:** password-protected, updates by itself, with who took what, full-screen viewing, download and delete.
+- **Sharing:** everything a guest takes is kept on their phone and sent to the host in the background, also after being offline. Guests are told this, and that the organizer can see it too, before they start. Deleting a photo takes it back from the host too.
+- **Organizer:** counts, storage and activity for every party, guest links with a QR code to print, new host passwords. Guests can only take photos while a party is open; ones taken in time still arrive for 24 hours after it closes.
+- **Host dashboard:** password-protected, updates by itself, with who took what, full-screen viewing, download and delete.
 
 ## Run
 
@@ -12,10 +19,12 @@ Needs Node 24 or newer.
 
 ```sh
 npm install
-npm start     # http://localhost:8080/camera and http://localhost:8080/host-dashboard
+npm start     # http://localhost:8080/organizer
 ```
 
-The first start makes up a host password and saves it in `data/host-password.txt`. To choose your own, copy `.env.example` to `.env`. Photos are kept in `data/`, which is not part of the repository.
+The first start makes up an organizer password and saves it in `data/organizer-password.txt`. To choose your own, copy `.env.example` to `.env`. Photos are kept in `data/`, which is not part of the repository.
+
+Photos from before there were several parties move into a first one, "My party", which keeps the old host password. The old list is kept as `data/before-parties-*.db`.
 
 `npm run dev` does the same with instant updates while editing.
 
@@ -28,6 +37,7 @@ Browsers only allow camera access over HTTPS or on `localhost`, so phones need a
 | `src/engine` | Camera, zoom, recording, image processing and storage on the phone. No React |
 | `src/camera` | The guest's screens, and sharing in the background |
 | `src/dashboard` | The host's screens |
+| `src/organizer` | The organizer's screens |
 | `src/ui` | Pieces both use. Buttons, icons and inputs are OpenAI's [Apps SDK UI](https://github.com/openai/apps-sdk-ui) |
 | `server` | Serves the pages, receives photos, keeps them on disk with a SQLite list |
 
@@ -63,7 +73,6 @@ The simulated camera can't prove these. Try them in Safari on iPhone and Chrome 
 - On phones that expose each lens as a separate camera, the lens changes when the pinch ends, with a brief blink.
 - Photos come from the video stream, so they have less detail than the phone's own camera app.
 - Videos are recorded from the preview at up to 1080 × 1440. They are MP4 where the browser can record it (Safari, recent Chrome), otherwise WebM. Phones that expose each lens separately can't change lens while recording.
-- One party at a time: everyone with the link adds to the same collection.
-- Anyone who has the camera link can upload. Share it only with guests.
+- Anyone who has a party's camera link can upload while it's open. Share it only with guests.
 - A video is sent in one piece, so a lost connection starts it again. The limit is 500 MB, about 8 minutes.
 - The browser may delete stored photos, for example when its data is cleared or, in Safari, after about a week without visits.

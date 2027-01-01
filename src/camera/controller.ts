@@ -8,7 +8,7 @@ import type { Item } from '../engine/store.ts';
 import { formatDuration, type Facing } from '../shared/media.ts';
 import { createState } from '../ui/state.ts';
 import { toast } from '../ui/Toast.tsx';
-import { getGuest, newId } from './guest.ts';
+import { newId } from './guest.ts';
 
 export type Mode = 'photo' | 'video';
 export interface Snapshot {
@@ -478,13 +478,22 @@ export function createController({ video, preview, frame, focus: box }: Elements
     }
   });
   requestAnimationFrame(tick);
-  // Skip the start button for people who know how this works and already allowed the camera.
-  navigator.permissions?.query({ name: 'camera' as PermissionName }).then((permission) => {
-    if (permission.state === 'granted' && getGuest() && !wanted && !document.hidden) start();
-  }).catch(() => {});
 
   return {
     start, pressShutter,
+    /** Skips the start button for people who already allowed the camera. */
+    async startIfAllowed() {
+      const permission = await navigator.permissions?.query({ name: 'camera' as PermissionName }).catch(() => null);
+      if (permission?.state === 'granted' && !wanted && !document.hidden) start();
+    },
+    /** When the party ends; a video being recorded is kept. */
+    stop() {
+      wanted = false;
+      cancelTimer?.();
+      finishRecording();
+      camera.stop();
+      set({ status: 'idle', problem: null });
+    },
     flip() {
       if (!get().multiple) toast('This device has only one camera.');
       else if (!busy) openMain(() => camera.flip());

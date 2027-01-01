@@ -1,14 +1,15 @@
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { Alert } from '@openai/apps-sdk-ui/components/Alert';
 import { Button, ButtonLink } from '@openai/apps-sdk-ui/components/Button';
 import { EmptyMessage } from '@openai/apps-sdk-ui/components/EmptyMessage';
-import { CameraPhoto, DownloadSimple, Logout, Trash } from '@openai/apps-sdk-ui/components/Icon';
-import { Input } from '@openai/apps-sdk-ui/components/Input';
+import { CameraPhoto, ChevronLeft, DownloadSimple, Logout, Trash } from '@openai/apps-sdk-ui/components/Icon';
 import { formatBytes, formatDuration, isVideoType, type HostItem } from '../shared/media.ts';
 import { ConfirmDialog, confirmDelete } from '../ui/Confirm.tsx';
+import { Login } from '../ui/Login.tsx';
+import { CodeForm, codeInAddress, formatDate, useParty } from '../ui/party.tsx';
 import { toast, Toaster } from '../ui/Toast.tsx';
 import { Viewer } from '../ui/Viewer.tsx';
-import { fileUrl, login, logout, thumbUrl, useMedia } from './api.ts';
+import { hostApi, useMedia } from './api.ts';
 
 const isVideo = (item: HostItem) => isVideoType(item.type);
 const noun = (item: HostItem) => (isVideo(item) ? 'video' : 'photo');
@@ -20,11 +21,14 @@ function taken({ createdAt }: HostItem) {
   return date.toLocaleString(undefined, { hour: 'numeric', minute: '2-digit', ...(!today && { day: 'numeric', month: 'short' }) });
 }
 
-export function DashboardPage() {
-  const media = useMedia();
+const code = codeInAddress();
+export const DashboardPage = () => (code ? <PartyDashboard code={code} /> : <CodeForm page="host-dashboard" />);
+
+function PartyDashboard({ code }: { code: string }) {
+  const media = useMedia(code);
   return (
     <div className="min-h-dvh bg-surface text-default">
-      {media.access === 'out' && <Login onDone={media.refresh} />}
+      {media.access === 'out' && <HostLogin code={code} onDone={media.refresh} />}
       {media.access === 'in' && <Dashboard {...media} />}
       {media.access === 'checking' && media.offline && <div className="p-5 max-w-lg mx-auto"><Offline /></div>}
       <ConfirmDialog />
@@ -33,41 +37,17 @@ export function DashboardPage() {
   );
 }
 
-const Offline = () => <Alert color="warning" variant="soft" title="Can’t reach the server" description="New photos will appear when the connection is back." />;
-
-function Login({ onDone }: { onDone: () => void }) {
-  const [password, setPassword] = useState('');
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    const error = await login(password);
-    setBusy(false);
-    setProblem(error);
-    if (!error) onDone();
-  };
-  return (
-    <main className="min-h-dvh grid place-content-center justify-items-center px-5">
-      <form onSubmit={submit} className="w-[min(100vw-40px,340px)] grid gap-4">
-        <div>
-          <h1 className="heading-lg">Host dashboard</h1>
-          <p className="text-secondary mt-1">Log in to see the photos and videos from your party.</p>
-        </div>
-        <div>
-          <label htmlFor="password" className="block text-sm font-medium mb-1.5">Password</label>
-          <Input id="password" type="password" size="3xl" autoComplete="current-password" autoFocus required invalid={!!problem}
-            aria-describedby={problem ? 'problem' : undefined} value={password} onChange={(e) => setPassword(e.target.value)} />
-          {problem && <p id="problem" role="alert" className="text-sm text-danger mt-1.5">{problem}</p>}
-        </div>
-        <Button type="submit" color="primary" size="3xl" block loading={busy}>Log in</Button>
-      </form>
-    </main>
-  );
+function HostLogin({ code, onDone }: { code: string; onDone: () => void }) {
+  const { party, problem } = useParty(code);
+  if (problem === 'unknown') return <CodeForm page="host-dashboard" wrong />;
+  return <Login title={party?.name ?? 'Host dashboard'} text="Log in to see the photos and videos from this party." path={`${hostApi(code)}/login`} onDone={onDone} />;
 }
 
-function Dashboard({ items, offline, refresh, remove }: ReturnType<typeof useMedia>) {
+const Offline = () => <Alert color="warning" variant="soft" title="Can’t reach the server" description="New photos will appear when the connection is back." />;
+
+function Dashboard({ code, party, organizer, items, offline, refresh, remove }: ReturnType<typeof useMedia>) {
   const [viewing, setViewing] = useState<string | null>(null);
+  const fileUrl = (id: string) => `${hostApi(code)}/media/${id}/file`, thumbUrl = (id: string) => `${hostApi(code)}/media/${id}/thumb`;
   const index = items?.findIndex((item) => item.id === viewing) ?? -1;
   const videos = items?.filter(isVideo).length ?? 0, photos = (items?.length ?? 0) - videos;
   const bytes = items?.reduce((sum, item) => sum + item.size, 0) ?? 0;
@@ -85,13 +65,15 @@ function Dashboard({ items, offline, refresh, remove }: ReturnType<typeof useMed
       <header className="sticky top-0 z-1 bg-surface border-b border-subtle">
         <div className="max-w-6xl mx-auto px-5 py-3.5 flex flex-wrap items-center gap-x-3 gap-y-3">
           <div className="flex-1 min-w-50">
-            <h1 className="heading-md">Host dashboard</h1>
+            <h1 className="heading-md break-words">{party?.name ?? 'Host dashboard'}</h1>
             <p id="summary" role="status" className="text-sm text-secondary">
-              {!items ? 'Loading…' : items.length ? [photos && count(photos, 'photo'), videos && count(videos, 'video'), formatBytes(bytes)].filter(Boolean).join(' · ') : 'Nothing shared yet'}
+              {!items ? 'Loading…' : items.length ? [party && formatDate(party.date), photos && count(photos, 'photo'), videos && count(videos, 'video'), formatBytes(bytes)].filter(Boolean).join(' · ') : 'Nothing shared yet'}
             </p>
           </div>
-          {!!items?.length && <ButtonLink href="/api/host/download" download color="primary" size="2xl"><DownloadSimple />Download all</ButtonLink>}
-          <Button color="secondary" variant="soft" size="2xl" onClick={async () => { await logout().catch(() => {}); refresh(); }}><Logout />Log out</Button>
+          {!!items?.length && <ButtonLink href={`${hostApi(code)}/download`} download color="primary" size="2xl"><DownloadSimple />Download all</ButtonLink>}
+          {organizer
+            ? <ButtonLink href={`/organizer/#${code}`} color="secondary" variant="soft" size="2xl"><ChevronLeft />Organizer</ButtonLink>
+            : <Button color="secondary" variant="soft" size="2xl" onClick={async () => { await fetch(`${hostApi(code)}/logout`, { method: 'POST' }).catch(() => {}); refresh(); }}><Logout />Log out</Button>}
         </div>
       </header>
       <main className="max-w-6xl mx-auto px-5 py-5">
@@ -122,7 +104,7 @@ function Dashboard({ items, offline, refresh, remove }: ReturnType<typeof useMed
         </ul>
       </main>
       {index >= 0 && ((item) => (
-        <Viewer src={fileUrl(item.id)} video={isVideo(item)} label={`${isVideo(item) ? 'Video' : 'Photo'} by ${guestName(item)}`} onClose={() => setViewing(null)}
+        <Viewer src={fileUrl(item.id)} video={isVideo(item)} duration={item.duration} label={`${isVideo(item) ? 'Video' : 'Photo'} by ${guestName(item)}`} onClose={() => setViewing(null)}
           onPrevious={index > 0 ? () => setViewing(items![index - 1].id) : undefined}
           onNext={index < items!.length - 1 ? () => setViewing(items![index + 1].id) : undefined}
           title={<><div className="font-medium truncate">{guestName(item)}</div><div className="text-secondary">{taken(item)} · {formatBytes(item.size)}</div></>}

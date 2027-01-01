@@ -3,24 +3,26 @@ import { Button } from '@openai/apps-sdk-ui/components/Button';
 import { Flash, Images, Sun, Timer } from '@openai/apps-sdk-ui/components/Icon';
 import { Input } from '@openai/apps-sdk-ui/components/Input';
 import { SegmentedControl } from '@openai/apps-sdk-ui/components/SegmentedControl';
+import type { Item } from '../engine/store.ts';
 import { MAX_NAME_LENGTH } from '../shared/media.ts';
+import type { PartyInfo } from '../shared/party.ts';
 import { FlashOff, FlipCamera } from '../ui/icons.tsx';
 import './camera.css';
 import { cameraState, type Controller, type Mode } from './controller.ts';
 import { thumbUrl } from './files.ts';
 import { agree, getGuest } from './guest.ts';
-import { library } from './library.ts';
 
 interface Props {
+  party: PartyInfo;
+  newest: Item | undefined;
   refs: { video: RefObject<HTMLVideoElement | null>; preview: RefObject<HTMLCanvasElement | null>; frame: RefObject<HTMLDivElement | null>; focus: RefObject<HTMLDivElement | null> };
   controller: Controller | null;
   hidden: boolean;
   openGallery: () => void;
 }
 
-export function CameraScreen({ refs, controller, hidden, openGallery }: Props) {
+export function CameraScreen({ party, newest, refs, controller, hidden, openGallery }: Props) {
   const s = cameraState.use();
-  const newest = library.use().at(0);
   const live = s.status === 'live', counting = s.counting !== null;
   const locked = !live || s.recording;
   const control = { color: 'secondary', variant: 'soft', size: '3xl', iconSize: '2xl', uniform: true } as const;
@@ -39,7 +41,8 @@ export function CameraScreen({ refs, controller, hidden, openGallery }: Props) {
           {live && s.zoom && <div id="zoom">{s.zoom}</div>}
           {s.recording && <div id="clock" role="timer">{s.clock}</div>}
           <div id="countdown" aria-live="assertive">{s.counting}</div>
-          {(s.status === 'idle' || s.status === 'error') && <Notice problem={s.problem} start={() => controller?.start()} />}
+          {party.state !== 'open' ? <Waiting party={party} openGallery={newest && openGallery} />
+            : (s.status === 'idle' || s.status === 'error') && <Notice party={party} problem={s.problem} start={() => controller?.start()} />}
         </div>
 
         <div id="controls">
@@ -58,10 +61,10 @@ export function CameraScreen({ refs, controller, hidden, openGallery }: Props) {
               {!newest && <Images width={24} height={24} />}
             </button>
             <div id="modes">
-              <SegmentedControl value={s.mode} onChange={(mode: Mode) => controller?.setMode(mode)} aria-label="Camera mode" size="3xl" gutterSize="lg" pill disabled={s.recording}>
+              {party.allowVideo && <SegmentedControl value={s.mode} onChange={(mode: Mode) => controller?.setMode(mode)} aria-label="Camera mode" size="3xl" gutterSize="lg" pill disabled={s.recording}>
                 <SegmentedControl.Option value="video">VIDEO</SegmentedControl.Option>
                 <SegmentedControl.Option value="photo">PHOTO</SegmentedControl.Option>
-              </SegmentedControl>
+              </SegmentedControl>}
             </div>
             <Button id="flip" {...control} className={s.multiple ? '' : 'opacity-60'} disabled={locked}
               aria-label={`Switch to ${s.facing === 'user' ? 'back' : 'front'} camera`} onClick={controller?.flip}>
@@ -76,13 +79,14 @@ export function CameraScreen({ refs, controller, hidden, openGallery }: Props) {
 }
 
 /** The welcome, or what went wrong. */
-function Notice({ problem, start }: { problem: [string, string] | null; start: () => void }) {
+function Notice({ party, problem, start }: { party: PartyInfo; problem: [string, string] | null; start: () => void }) {
   const [name, setName] = useState(getGuest()?.name ?? '');
   return (
-    <form id="notice" onSubmit={(e) => { e.preventDefault(); agree(name); start(); }}>
-      <h1 className="heading-lg text-balance">{problem ? problem[0] : 'Party Cam'}</h1>
+    <form id="notice" onSubmit={(e) => { e.preventDefault(); agree(name, party.code); start(); }}>
+      <h1 className="heading-lg text-balance">{problem ? problem[0] : party.name}</h1>
+      {!problem && party.welcome && <p className="max-w-[36ch] text-pretty whitespace-pre-line">{party.welcome}</p>}
       <p className="text-secondary max-w-[32ch] text-pretty">
-        {problem ? problem[1] : 'Take photos and videos for the party. The host will see everything you take here.'}
+        {problem ? problem[1] : `Take photos${party.allowVideo ? ' and videos' : ''} for the party. The host and the organizer will see everything you take here.`}
       </p>
       {!problem && (
         <div className="w-full max-w-65">
@@ -92,5 +96,18 @@ function Notice({ problem, start }: { problem: [string, string] | null; start: (
       )}
       <Button id="start" type="submit" color="primary" size="3xl">{problem ? 'Try again' : 'Start camera'}</Button>
     </form>
+  );
+}
+
+/** Before the party starts and after it ends. */
+function Waiting({ party, openGallery }: { party: PartyInfo; openGallery?: () => void }) {
+  return (
+    <div id="notice" role="status">
+      <h1 className="heading-lg text-balance">{party.name}</h1>
+      <p className="text-secondary max-w-[32ch] text-pretty">
+        {party.state === 'upcoming' ? 'The party hasn’t started yet. The camera opens here as soon as it does.' : 'The party is over. Thanks for taking photos!'}
+      </p>
+      {openGallery && <Button color="primary" size="3xl" onClick={openGallery}>See your photos</Button>}
+    </div>
   );
 }

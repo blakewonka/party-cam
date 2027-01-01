@@ -29,6 +29,42 @@ test('records a video with sound that plays in the gallery', async (t) => {
   await btn(page, 'Delete video').waitFor();
 });
 
+test('the video player has its own play, sound and position controls', async (t) => {
+  const page = await open(t);
+  await film(page, 3000);
+  await btn(page, 'Open gallery').click();
+  await page.locator('#grid button').click();
+  const video = page.locator('#viewer video'), state = () => video.evaluate((v) => ({ paused: v.paused, time: v.currentTime, muted: v.muted, controls: v.controls }));
+  await btn(page, 'Pause').click();
+  await btn(page, 'Play').waitFor();
+  assert.deepEqual({ ...(await state()), time: 0 }, { paused: true, time: 0, muted: false, controls: false });
+
+  // Drag to about the middle, paused: it stays there.
+  const bar = await page.locator('[data-scrubber]').boundingBox(), y = bar.y + bar.height / 2;
+  await page.mouse.move(bar.x + 5, y);
+  await page.mouse.down();
+  await page.mouse.move(bar.x + bar.width / 2, y, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForFunction(() => { const v = document.querySelector('#viewer video'); return !v.seeking && v.currentTime > 1 && v.currentTime < 2.2; });
+  assert.ok((await state()).paused);
+
+  // Keyboard: the position moves, and the arrow keys don't leave the video.
+  const before = (await state()).time;
+  await page.getByRole('slider', { name: 'Position' }).press('ArrowLeft');
+  await page.waitForFunction((was) => document.querySelector('#viewer video').currentTime < was, before);
+
+  await btn(page, 'Mute').click();
+  assert.ok((await state()).muted);
+  await btn(page, 'Unmute').waitFor();
+
+  // Tapping the picture plays; at the end it can be played again from the start.
+  await video.click();
+  await page.waitForFunction(() => document.querySelector('#viewer video').ended);
+  await btn(page, 'Play').click();
+  await btn(page, 'Pause').waitFor();
+  assert.ok((await state()).time < 1.5);
+});
+
 test('other buttons are locked while recording and unlocked after', async (t) => {
   const page = await open(t);
   await mode(page, 'VIDEO').click();

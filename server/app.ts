@@ -1,19 +1,23 @@
-// The API. Guests can send and take back their own photos; only the host can look.
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+// The API. Guests can send and take back their own photos, hosts see their own party, the organizer runs them all.
+import { randomBytes } from 'node:crypto';
 import { open, rm, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize } from 'node:path';
-import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { crc32 } from 'node:zlib';
-import { EXTENSIONS, MAX_NAME_LENGTH, MAX_THUMB_BYTES, maxBytes, mediaName, type HostItem, type MediaType, type UploadInfo } from '../src/shared/media.ts';
-import { Store } from './store.ts';
+import { EXTENSIONS, MAX_NAME_LENGTH, MAX_THUMB_BYTES, isVideoType, maxBytes, mediaName, type HostItem, type MediaType, type UploadInfo } from '../src/shared/media.ts';
+import { CODE_PATTERN, GRACE_MS, MAX_PARTY_NAME, MAX_WELCOME, MIN_PARTY_BYTES, type Overview, type PartyInfo, type PartySettings } from '../src/shared/party.ts';
+import { Body, HttpError, done, json, limiter, readJson, sendFile } from './http.ts';
+import { checkPassword, hashPassword, newPassword, newToken, sha256 } from './secrets.ts';
+import { Store, type Party } from './store.ts';
 import { zip, zipSize, type ZipEntry } from './zip.ts';
 
 export interface AppOptions {
   dataDir: string;
-  password: string;
+  organizerPassword: string;
+  /** Protects the first party, if there are photos from before there were several. */
+  firstHostPassword?: string;
   /** The built pages; leave out when something else serves them. */
   distDir?: string;
   maxStorageBytes?: number;
@@ -28,53 +32,6 @@ const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
 };
 const PAGE_POLICY = "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
-
-class HttpError extends Error {
-  status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
-}
-const sha256 = (text: string) => createHash('sha256').update(text).digest();
-
-/** Allows `limit` events per key in each window. */
-function limiter(limit: number, windowMs: number) {
-  const seen = new Map<string, { count: number; until: number }>();
-  const current = (key: string) => {
-    const now = Date.now();
-    if (seen.size > 5000) for (const [k, v] of seen) if (v.until < now) seen.delete(k);
-    let entry = seen.get(key);
-    if (!entry || entry.until < now) seen.set(key, entry = { count: 0, until: now + windowMs });
-    return entry;
-  };
-  return { blocked: (key: string) => current(key).count >= limit, hit: (key: string) => { current(key).count++; }, clear: (key: string) => { seen.delete(key); } };
-}
-
-/** Reads a request body piece by piece: first exact amounts, then the rest. */
-class Body {
-  #source: AsyncIterator<Buffer>;
-  #left: Buffer = Buffer.alloc(0);
-  constructor(req: IncomingMessage) { this.#source = req[Symbol.asyncIterator](); }
-  async take(size: number) {
-    const parts = [this.#left];
-    let length = this.#left.length;
-    while (length < size) {
-      const { value, done } = await this.#source.next();
-      if (done) throw new HttpError(400, 'The upload is incomplete');
-      parts.push(value);
-      length += value.length;
-    }
-    const all = Buffer.concat(parts);
-    this.#left = all.subarray(size);
-    return all.subarray(0, size);
-  }
-  async* rest() {
-    if (this.#left.length) yield this.#left;
-    for (;;) {
-      const { value, done } = await this.#source.next();
-      if (done) return;
-      yield value;
-    }
-  }
-}
 
 const whole = (value: unknown, max: number): value is number => Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= max;
 
@@ -96,56 +53,100 @@ function looksLike(type: MediaType, start: Buffer) {
   return type === 'video/mp4' ? start.toString('latin1', 4, 8) === 'ftyp' : start.readUInt32BE(0) === 0x1a45dfa3;
 }
 
-export function createApp({ dataDir, password, distDir, maxStorageBytes = 20e9, trustProxy = false }: AppOptions) {
-  if (!password) throw new Error('A host password is required');
-  const store = new Store(dataDir);
+const DATE = /^(\d{4}-\d{2}-\d{2})?$/;
+function checkSettings(given: Record<string, unknown>, storageLimit: number): PartySettings {
+  const { allowVideo, maxBytes: limit, endsAt } = given;
+  const text = (key: string, max: number) => {
+    const value = given[key];
+    if (typeof value !== 'string' || value.trim().length > max) throw new HttpError(400, 'Invalid details');
+    return value.trim();
+  };
+  const name = text('name', MAX_PARTY_NAME), date = text('date', 10), welcome = text('welcome', MAX_WELCOME);
+  if (!name) throw new HttpError(400, 'Give the party a name.');
+  if (!DATE.test(date) || typeof allowVideo !== 'boolean' || !(endsAt === null || whole(endsAt, 8.64e15))) throw new HttpError(400, 'Invalid details');
+  if (!whole(limit, Number.MAX_SAFE_INTEGER) || limit < MIN_PARTY_BYTES) throw new HttpError(400, 'The storage limit is too small.');
+  if (limit > storageLimit) throw new HttpError(400, `The storage limit can’t be more than ${storageLimit / 1e9} GB, the limit for all parties together.`);
+  return { name, date, welcome, allowVideo, maxBytes: limit, endsAt };
+}
+
+const publicInfo = ({ code, name, date, welcome, state, allowVideo, first }: Party): PartyInfo => ({ code, name, date, welcome, state, allowVideo, first });
+
+/** The page behind an address: /camera/party-code and /host-dashboard/party-code are one page each. */
+export function pageFor(path: string) {
+  const [, page, code] = /^(\/(?:camera|host-dashboard)\/)([^/.]+)\/?$/.exec(path) ?? [];
+  return page && CODE_PATTERN.test(code) ? page : path;
+}
+
+export async function createApp({ dataDir, organizerPassword, firstHostPassword, distDir, maxStorageBytes = 20e9, trustProxy = false }: AppOptions) {
+  if (!organizerPassword) throw new Error('An organizer password is required');
+  const store = new Store(dataDir, firstHostPassword ? await hashPassword(firstHostPassword) : null);
+  const organizerHash = await hashPassword(organizerPassword);
+  const noHash = await hashPassword(newToken()); // compared for unknown parties, so they take as long
   const logins = limiter(10, 15 * 60e3);
   const uploads = limiter(1500, 10 * 60e3); // generous: a whole party can share one address
-  const passwordHash = sha256(password);
 
   const address = (req: IncomingMessage) => {
     const forwarded = trustProxy ? String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1)?.trim() : '';
     return forwarded || req.socket.remoteAddress || '';
   };
   const secure = (req: IncomingMessage) => (trustProxy && req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '');
-  const sessionHash = (req: IncomingMessage) => {
-    const token = /(?:^|;\s*)host=([0-9a-f]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
-    return token && sha256(token).toString('hex');
-  };
-  const isHost = (req: IncomingMessage) => { const hash = sessionHash(req); return !!hash && store.hasSession(hash); };
-  const requireHost = (req: IncomingMessage) => { if (!isHost(req)) throw new HttpError(401, 'Log in first'); };
-  const owner = (req: IncomingMessage) => {
-    const token = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization ?? '')?.[1];
-    return token && sha256(token).toString('hex');
-  };
-  const json = (res: ServerResponse, status: number, value: unknown) => {
-    res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(value));
-  };
-  const done = (res: ServerResponse) => { res.writeHead(204, { 'cache-control': 'no-store' }).end(); };
 
-  async function login(req: IncomingMessage, res: ServerResponse) {
-    const from = address(req);
-    if (logins.blocked(from)) throw new HttpError(429, 'Too many tries. Wait 15 minutes and try again.');
-    if (Number(req.headers['content-length'] ?? Infinity) > 2000) throw new HttpError(413, 'Too long');
-    let given: unknown;
-    try { given = JSON.parse((await new Body(req).take(Number(req.headers['content-length']))).toString()).password; } catch { /* treated as wrong */ }
-    if (typeof given !== 'string' || !timingSafeEqual(sha256(given), passwordHash)) {
-      logins.hit(from);
-      throw new HttpError(403, 'That password isn’t right.');
-    }
-    logins.clear(from);
-    const token = randomBytes(32).toString('hex');
-    store.addSession(sha256(token).toString('hex'), Date.now() + SESSION_MS);
-    res.setHeader('set-cookie', `host=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_MS / 1000}${secure(req)}`);
+  /** Scope is a party's code, or 'organizer'. Each has its own cookie. */
+  const sessionHash = (req: IncomingMessage, scope: string) => {
+    const token = new RegExp(`(?:^|;\\s*)${scope === 'organizer' ? scope : `host_${scope}`}=([0-9a-f]{64})(?:;|$)`).exec(req.headers.cookie ?? '')?.[1];
+    return token && sha256(token);
+  };
+  const isLoggedIn = (req: IncomingMessage, scope: string) => { const hash = sessionHash(req, scope); return !!hash && store.hasSession(hash, scope); };
+  const cookie = (req: IncomingMessage, scope: string, value: string, seconds: number) =>
+    `${scope === 'organizer' ? scope : `host_${scope}`}=${value}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${seconds}${secure(req)}`;
+
+  async function login(req: IncomingMessage, res: ServerResponse, scope: string, passwordHash: string) {
+    const key = `${address(req)} ${scope}`;
+    if (logins.blocked(key)) throw new HttpError(429, 'Too many tries. Wait 15 minutes and try again.');
+    logins.hit(key); // counted first, so many at once don't slip through
+    const { password } = await readJson(req);
+    if (typeof password !== 'string' || password.length > 200 || !(await checkPassword(password, passwordHash))) throw new HttpError(403, 'That password isn’t right.');
+    logins.clear(key);
+    const token = newToken();
+    store.addSession(sha256(token), scope, Date.now() + SESSION_MS);
+    res.setHeader('set-cookie', cookie(req, scope, token, SESSION_MS / 1000));
+    done(res);
+  }
+  function logout(req: IncomingMessage, res: ServerResponse, scope: string) {
+    const hash = sessionHash(req, scope);
+    if (hash) store.removeSession(hash);
+    res.setHeader('set-cookie', cookie(req, scope, '', 0));
     done(res);
   }
 
+  const owner = (req: IncomingMessage) => {
+    const token = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization ?? '')?.[1];
+    return token && sha256(token);
+  };
+
+  /** The party with this code. Phones give up on 410, where a 404 could be a passing problem. */
+  function partyFor(code: string) {
+    const party = store.party(code);
+    if (!party) throw new HttpError(410, 'There’s no party with this code.');
+    return party;
+  }
+
+  /** Throws if this party doesn't take this photo or video now. */
+  function admit(party: Party, info: UploadInfo) {
+    if (party.state === 'upcoming') throw new HttpError(403, 'The party hasn’t started yet.');
+    // Photos taken in time may still be on their way, for example from phones without a connection.
+    if (party.state === 'closed' && (Date.now() > party.closedAt! + GRACE_MS || info.createdAt > party.closedAt!)) throw new HttpError(403, 'The party is over.');
+    if (isVideoType(info.type) && !party.allowVideo) throw new HttpError(403, 'This party is for photos only.');
+    if (store.usedBytes(party.code) + info.size > party.maxBytes) throw new HttpError(507, 'The party’s storage is full');
+    if (store.usedBytes() + info.size > maxStorageBytes || store.freeBytes() - info.size < KEEP_FREE_BYTES) throw new HttpError(507, 'The storage is full');
+  }
+
   /** Body: 4-byte length of the details, the details as JSON, the thumbnail, the file. */
-  async function receive(req: IncomingMessage, res: ServerResponse, id: string) {
+  async function receive(req: IncomingMessage, res: ServerResponse, party: Party, id: string) {
     const sender = owner(req);
     if (!sender) throw new HttpError(401, 'Missing guest key');
     const known = store.find(id);
-    if (known && known.owner !== sender) throw new HttpError(409, 'That id is taken');
+    if (known && (known.owner !== sender || known.party !== party.code)) throw new HttpError(409, 'That id is taken');
     if (known) return skip(req, res); // sent before, or deleted since
     const from = address(req);
     if (uploads.blocked(from)) throw new HttpError(429, 'Too many uploads');
@@ -155,7 +156,7 @@ export function createApp({ dataDir, password, distDir, maxStorageBytes = 20e9, 
     const infoSize = (await body.take(4)).readUInt32BE(0);
     if (infoSize > MAX_INFO_BYTES) throw new HttpError(400, 'Invalid details');
     const info = checkInfo((await body.take(infoSize)).toString());
-    if (store.usedBytes() + info.size > maxStorageBytes || store.freeBytes() - info.size < KEEP_FREE_BYTES) throw new HttpError(507, 'The host’s storage is full');
+    admit(party, info);
 
     const name = randomBytes(12).toString('hex'), file = store.incomingPath(name), thumb = store.incomingPath(`${name}.thumb`);
     try {
@@ -175,7 +176,7 @@ export function createApp({ dataDir, password, distDir, maxStorageBytes = 20e9, 
         await mediaFile.write(chunk);
       }
       if (size !== info.size) throw new HttpError(400, 'The upload is incomplete');
-      await store.add(id, sender, { ...info, guest: info.guest.trim() }, crc, file, thumb);
+      await store.add(party.code, id, sender, { ...info, guest: info.guest.trim() }, crc, file, thumb);
     } finally {
       await Promise.all([rm(file, { force: true }), rm(thumb, { force: true })]);
     }
@@ -184,65 +185,71 @@ export function createApp({ dataDir, password, distDir, maxStorageBytes = 20e9, 
 
   function skip(req: IncomingMessage, res: ServerResponse) { req.resume(); done(res); }
 
-  async function sendFile(req: IncomingMessage, res: ServerResponse, path: string, size: number, headers: Record<string, string>) {
-    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
-    let start = 0, end = size - 1;
-    if (range && (range[1] || range[2])) {
-      if (range[1]) { start = Number(range[1]); if (range[2]) end = Math.min(end, Number(range[2])); } else start = Math.max(0, size - Number(range[2]));
-      if (start > end) { res.writeHead(416, { 'content-range': `bytes */${size}` }).end(); return; }
-      headers['content-range'] = `bytes ${start}-${end}/${size}`;
-    }
-    res.writeHead(headers['content-range'] ? 206 : 200, { ...headers, 'accept-ranges': 'bytes', 'content-length': end - start + 1 });
-    if (req.method === 'HEAD') { res.end(); return; }
-    await pipeline(createReadStream(path, { start, end }), res);
-  }
-
   const MEDIA_HEADERS = { 'cache-control': 'private, max-age=86400', 'content-security-policy': "sandbox; default-src 'none'" };
 
   async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     const { method = 'GET' } = req;
     const site = req.headers['sec-fetch-site'];
     if (method !== 'GET' && method !== 'HEAD' && site && site !== 'same-origin' && site !== 'none') throw new HttpError(403, 'Not from this site');
-    const route = `${method} ${url.pathname.replace(/^\/api/, '')}`;
+    const path = url.pathname.slice('/api'.length);
 
-    const media = /^(PUT|DELETE) \/media\/([0-9a-f]{32})$/.exec(route);
-    if (media?.[1] === 'PUT') return receive(req, res, media[2]);
-    if (media) {
-      const sender = owner(req), known = store.find(media[2]);
-      if (!sender) throw new HttpError(401, 'Missing guest key');
-      if (known && known.owner !== sender) throw new HttpError(403, 'Not yours');
-      await store.remove(media[2], sender);
-      return done(res);
+    const guest = /^\/party\/([^/]+)(?:\/media\/([0-9a-f]{32}))?$/.exec(path);
+    if (guest) {
+      if (!CODE_PATTERN.test(guest[1])) throw new HttpError(410, 'There’s no party with this code.');
+      const party = partyFor(guest[1]), id = guest[2];
+      if (!id && method === 'GET') return json(res, 200, publicInfo(party));
+      if (id && method === 'PUT') return receive(req, res, party, id);
+      // Asked before sending something large: an answer in the middle of that could get lost.
+      if (id && method === 'POST') {
+        if (!owner(req)) throw new HttpError(401, 'Missing guest key');
+        admit(party, checkInfo(JSON.stringify(await readJson(req))));
+        return done(res);
+      }
+      if (id && method === 'DELETE') {
+        const sender = owner(req), known = store.find(id);
+        if (!sender) throw new HttpError(401, 'Missing guest key');
+        if (known && (known.owner !== sender || known.party !== party.code)) throw new HttpError(403, 'Not yours');
+        await store.remove(party.code, id, sender);
+        return done(res);
+      }
+      throw new HttpError(404, 'Not found');
     }
 
-    if (route === 'POST /host/login') return login(req, res);
-    if (route === 'POST /host/logout') {
-      const hash = sessionHash(req);
-      if (hash) store.removeSession(hash);
-      res.setHeader('set-cookie', `host=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure(req)}`);
-      return done(res);
-    }
+    const host = /^\/host\/([^/]+)(\/.*)$/.exec(path);
+    if (host) return hostApi(req, res, url, CODE_PATTERN.test(host[1]) ? host[1] : '', `${method} ${host[2]}`);
+    if (path.startsWith('/organizer/')) return organizerApi(req, res, `${method} ${path.slice('/organizer'.length)}`);
+    throw new HttpError(404, 'Not found');
+  }
 
-    requireHost(req);
-    if (route === 'GET /host/media') {
+  /* ---------- One party, for its host ---------- */
+
+  async function hostApi(req: IncomingMessage, res: ServerResponse, url: URL, code: string, route: string) {
+    const party = code ? store.party(code) : undefined;
+    // An unknown party answers like a wrong password.
+    if (route === 'POST /login') return login(req, res, code, party?.passwordHash ?? noHash);
+    if (route === 'POST /logout') return logout(req, res, code);
+    const organizer = isLoggedIn(req, 'organizer');
+    if (!party || !(organizer || isLoggedIn(req, code))) throw new HttpError(401, 'Log in first');
+
+    if (route === 'GET /media') {
       if (url.searchParams.get('since') === String(store.revision)) return done(res);
-      const items: HostItem[] = store.list().map(({ crc: _crc, ...item }) => item);
-      return json(res, 200, { revision: store.revision, items });
+      const items: HostItem[] = store.list(code).map(({ crc: _crc, ...item }) => item);
+      return json(res, 200, { revision: store.revision, party: publicInfo(party), organizer, items });
     }
-    if (route === 'GET /host/download') {
-      const entries: ZipEntry[] = store.list().reverse().map((item) => ({
+    if (route === 'GET /download') {
+      const entries: ZipEntry[] = store.list(code).reverse().map((item) => ({
         name: mediaName(item), path: store.filePath(item), size: item.size, crc: item.crc, date: new Date(item.createdAt),
       }));
       // Two photos can only share a name if they share a second and the start of an id.
       const used = new Set<string>();
       for (const e of entries) { for (let n = 2, plain = e.name; used.has(e.name); n++) e.name = plain.replace(/(\.\w+)$/, `-${n}$1`); used.add(e.name); }
-      res.writeHead(200, { 'content-type': 'application/zip', 'content-length': zipSize(entries), 'content-disposition': 'attachment; filename="party-cam.zip"', 'cache-control': 'no-store' });
+      res.writeHead(200, { 'content-type': 'application/zip', 'content-length': zipSize(entries), 'content-disposition': `attachment; filename="party-cam-${code}.zip"`, 'cache-control': 'no-store' });
       return pipeline(Readable.from(zip(entries)), res);
     }
-    const one = /^(GET|HEAD|DELETE) \/host\/media\/([0-9a-f]{32})(\/file|\/thumb)?$/.exec(route);
-    const item = one && store.get(one[2]);
+    const one = /^(GET|HEAD|DELETE) \/media\/([0-9a-f]{32})(\/file|\/thumb)?$/.exec(route);
+    const item = one && store.get(code, one[2]);
     if (!item) throw new HttpError(404, 'Not found');
-    if (one[1] === 'DELETE' && !one[3]) { await store.remove(item.id); return done(res); }
+    if (one[1] === 'DELETE' && !one[3]) { await store.remove(code, item.id); return done(res); }
     if (one[3] === '/thumb') return sendFile(req, res, store.thumbPath(item.id), (await stat(store.thumbPath(item.id))).size, { ...MEDIA_HEADERS, 'content-type': 'image/jpeg' });
     if (one[3] === '/file') {
       const headers: Record<string, string> = { ...MEDIA_HEADERS, 'content-type': item.type };
@@ -252,11 +259,48 @@ export function createApp({ dataDir, password, distDir, maxStorageBytes = 20e9, 
     throw new HttpError(404, 'Not found');
   }
 
+  /* ---------- All parties, for the organizer ---------- */
+
+  async function organizerApi(req: IncomingMessage, res: ServerResponse, route: string) {
+    if (route === 'POST /login') return login(req, res, 'organizer', organizerHash);
+    if (route === 'POST /logout') return logout(req, res, 'organizer');
+    if (!isLoggedIn(req, 'organizer')) throw new HttpError(401, 'Log in first');
+
+    if (route === 'GET /parties') {
+      const overview: Overview = { parties: store.parties(), activity: store.activity(), usedBytes: store.usedBytes(), maxBytes: maxStorageBytes, freeBytes: store.freeBytes() };
+      return json(res, 200, overview);
+    }
+    if (route === 'POST /parties') {
+      const given = await readJson(req), settings = checkSettings(given, maxStorageBytes), password = newPassword();
+      const { code } = store.addParty(settings, await hashPassword(password), given.open === true);
+      return json(res, 201, { code, password }); // the only time it's readable
+    }
+    const one = /^(\w+) \/parties\/([^/]+)(\/open|\/close|\/password)?$/.exec(route);
+    const party = one && store.party(one[2]);
+    if (!party) throw new HttpError(404, 'This party doesn’t exist anymore.');
+    const action = `${one[1]} ${one[3] ?? ''}`.trim();
+    if (action === 'PUT') { store.editParty(party.code, checkSettings(await readJson(req), maxStorageBytes)); return done(res); }
+    if (action === 'POST /open' || action === 'POST /close') { store.setOpen(party, action === 'POST /open'); return done(res); }
+    if (action === 'POST /password') {
+      const password = newPassword();
+      store.setPassword(party, await hashPassword(password));
+      return json(res, 200, { password });
+    }
+    if (action === 'DELETE') {
+      if ((await readJson(req)).name !== party.name) throw new HttpError(400, 'The name doesn’t match.');
+      await store.removeParty(party);
+      return done(res);
+    }
+    throw new HttpError(404, 'Not found');
+  }
+
   async function page(req: IncomingMessage, res: ServerResponse, url: URL) {
     if (!distDir || (req.method !== 'GET' && req.method !== 'HEAD')) throw new HttpError(404, 'Not found');
     let path: string;
     try { path = normalize(decodeURIComponent(url.pathname)); } catch { throw new HttpError(400, 'Bad address'); }
     if (path.includes('\0')) throw new HttpError(400, 'Bad address');
+    // /camera/party-code is the camera page; the page reads the code itself.
+    path = pageFor(path);
     if (!path.endsWith('/') && !extname(path)) {
       // /camera goes to /camera/
       if (!(await stat(join(distDir, path, 'index.html')).catch(() => null))) throw new HttpError(404, 'Not found');

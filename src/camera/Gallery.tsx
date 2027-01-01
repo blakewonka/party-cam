@@ -8,7 +8,7 @@ import { confirmDelete } from '../ui/Confirm.tsx';
 import { toast } from '../ui/Toast.tsx';
 import { Viewer } from '../ui/Viewer.tsx';
 import { canShare, download, shareFiles, thumbUrl } from './files.ts';
-import { library, remove } from './library.ts';
+import { remove } from './library.ts';
 
 const isVideo = (item: Item) => isVideoType(item.blob.type);
 const noun = (item: Item) => (isVideo(item) ? 'video' : 'photo');
@@ -34,8 +34,7 @@ async function askAndRemove(items: Item[]) {
   }
 }
 
-export function Gallery({ close }: { close: () => void }) {
-  const items = library.use();
+export function Gallery({ items, close }: { items: readonly Item[]; close: () => void }) {
   const [selected, setSelected] = useState<ReadonlySet<string> | null>(null);
   const [viewing, setViewing] = useState<Item | null>(null);
   const chosen = items.filter((item) => selected?.has(item.id));
@@ -119,7 +118,7 @@ function ItemViewer({ item, close }: { item: Item; close: () => void }) {
   const icon = { color: 'secondary', variant: 'soft', size: '2xl', uniform: true } as const;
   if (!src) return null;
   return (
-    <Viewer src={src} video={isVideo(item)} label={`${isVideo(item) ? 'Video' : 'Photo'} taken ${new Date(item.createdAt).toLocaleString()}`} onClose={close}
+    <Viewer src={src} video={isVideo(item)} duration={item.duration} label={`${isVideo(item) ? 'Video' : 'Photo'} taken ${new Date(item.createdAt).toLocaleString()}`} onClose={close}
       title={state && <span className="text-secondary">{item.reason ?? `${state.text[0].toUpperCase()}${state.text.slice(1)}`}</span>}
       actions={<>
         {canShare && <Button {...icon} onClick={() => shareFiles([item])} aria-label={`Share ${kind}`}><Share /></Button>}

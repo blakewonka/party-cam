@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { open, btn, shoot } from './helpers.mjs';
+import { open, btn, party, shoot } from './helpers.mjs';
 
 test('the timer delays the photo and a second tap cancels it', async (t) => {
   const page = await open(t);
@@ -48,12 +48,17 @@ test('full storage keeps the photo available to download', async (t) => {
   assert.equal(await page.locator('body').getAttribute('data-photos'), '0');
 });
 
-test('/camera opens the app, and the root address forwards there', async (t) => {
+test('without a party code the camera asks for one', async (t) => {
   const page = await open(t, { start: false });
   const { origin } = new URL(page.url());
-  for (const path of ['/camera', '/']) {
+  for (const path of ['/', '/camera']) {
     await page.goto(origin + path);
-    await page.waitForURL(`${origin}/camera/`);
-    await page.locator('#shutter').waitFor();
+    await page.getByLabel('Party code').waitFor();
   }
+  await page.getByLabel('Party code').fill('aaaaaaaa');
+  await btn(page, 'Continue').click();
+  await page.getByText('There’s no party with this code').waitFor();
+  await page.getByLabel('Party code').fill(` ${party.code.toUpperCase()} `);
+  await btn(page, 'Continue').click();
+  await page.getByRole('heading', { name: party.name }).waitFor();
 });

@@ -13,3 +13,13 @@
   body { background: var(--color-surface); -webkit-tap-highlight-color: transparent; }
   :focus-visible { outline-offset: 3px; }
 }
+
+/* The organizer's QR poster is the only thing that gets printed. */
+#poster { display: none; }
+@media print {
+  body:has(#poster) > :not(#poster) { display: none; }
+  #poster { display: grid; justify-items: center; align-content: center; gap: 16px; height: 95vh; text-align: center; color: #000; font-size: 16pt; }
+  #poster h1 { font-size: 40pt; font-weight: 600; line-height: 1.1; }
+  #poster .qr { width: 110mm; height: 110mm; }
+  #poster .big { font-size: 24pt; font-weight: 600; }
+}

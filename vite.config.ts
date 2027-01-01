@@ -7,9 +7,9 @@ const api = (): Plugin => ({
   name: 'party-cam-api',
   apply: 'serve',
   async configureServer(server) {
-    const [{ createApp }, { readConfig }] = await Promise.all([import('./server/app.ts'), import('./server/config.ts')]);
-    const app = createApp(readConfig());
-    server.middlewares.use((req, res, next) => { if (req.url?.startsWith('/api/')) app.handler(req, res); else next(); });
+    const [{ createApp, pageFor }, { readConfig }] = await Promise.all([import('./server/app.ts'), import('./server/config.ts')]);
+    const app = await createApp(readConfig());
+    server.middlewares.use((req, res, next) => { if (req.url?.startsWith('/api/')) { app.handler(req, res); return; } req.url = pageFor(req.url ?? '/'); next(); });
     server.httpServer?.on('close', app.close);
   },
 });
@@ -17,5 +17,5 @@ const api = (): Plugin => ({
 export default defineConfig({
   plugins: [react(), tailwindcss(), api()],
   server: { port: 8080, strictPort: true },
-  build: { rollupOptions: { input: ['index.html', 'camera/index.html', 'host-dashboard/index.html'] } },
+  build: { rollupOptions: { input: ['index.html', 'camera/index.html', 'host-dashboard/index.html', 'organizer/index.html'] } },
 });

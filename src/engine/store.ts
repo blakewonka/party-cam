@@ -3,6 +3,8 @@ import type { Facing } from '../shared/media.ts';
 
 export interface Item {
   id: string; createdAt: number; facing: Facing; width: number; height: number; duration?: number; blob: Blob; thumb: Blob;
+  /** The party's code. Missing for photos from before there were several. */
+  party?: string;
   /** Missing for photos taken before sharing existed: those stay private. */
   upload?: 'waiting' | 'shared' | 'refused';
   reason?: string;
@@ -58,10 +60,11 @@ export const updateItem = (id: string, change: Partial<Item>) => run(['photos'],
   request.onsuccess = () => { if (request.result) s.put({ ...request.result, ...change }); };
 });
 
-/** Deletes items here; `shared` ids are also remembered until the server has deleted them. */
-export const deleteItems = (ids: string[], shared: string[]) => run(['photos', 'deletions'], 'readwrite', (photos, deletions) => {
+export interface Deletion { id: string; party?: string }
+/** Deletes items here; the `shared` ones are also remembered until the server has deleted them. */
+export const deleteItems = (ids: string[], shared: Deletion[]) => run(['photos', 'deletions'], 'readwrite', (photos, deletions) => {
   ids.forEach((id) => photos.delete(id));
-  shared.forEach((id) => deletions.put({ id }));
+  shared.forEach((deletion) => deletions.put(deletion));
 });
-export const listDeletions = async () => (await run<{ id: string }[]>(['deletions'], 'readonly', (s) => s.getAll()) ?? []).map(({ id }) => id);
+export const listDeletions = async () => await run<Deletion[]>(['deletions'], 'readonly', (s) => s.getAll()) ?? [];
 export const forgetDeletion = (id: string) => run(['deletions'], 'readwrite', (s) => { s.delete(id); });

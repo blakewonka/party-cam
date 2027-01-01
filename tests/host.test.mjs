@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { open, openHost, btn, mode, shoot } from './helpers.mjs';
+import { open, openHost, btn, mode, party, shoot } from './helpers.mjs';
 
 const tiles = (page) => page.locator('#grid li');
 
@@ -19,7 +19,7 @@ test('a guest’s photo appears on the open dashboard with their name, and can b
   await btn(host, 'Close photo').click();
   const all = host.waitForEvent('download');
   await host.getByRole('link', { name: 'Download all' }).click();
-  assert.equal((await all).suggestedFilename(), 'party-cam.zip');
+  assert.equal((await all).suggestedFilename(), `party-cam-${party.code}.zip`);
   await btn(guest, 'Open gallery').click();
   await guest.getByText('All shared with the host').waitFor();
 });
@@ -69,6 +69,8 @@ test('a guest’s video plays on the dashboard', async (t) => {
 
 test('photos from before sharing existed stay private', async (t) => {
   const guest = await open(t, { start: false });
+  await btn(guest, 'Start camera').waitFor();
+  await guest.waitForFunction(async () => (await indexedDB.databases()).some((d) => d.version === 2));
   // What the previous version left behind: database version 1 and no upload state.
   await guest.evaluate(async () => {
     const done = (r) => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = r.onblocked = () => no(r.error); });
@@ -93,7 +95,7 @@ test('the dashboard needs the password', async (t) => {
   const page = await openHost(t, { password: 'wrong' });
   await page.getByText('That password isn’t right.').waitFor();
   assert.equal(await tiles(page).count(), 0);
-  await page.getByLabel('Password').fill('test-password');
+  await page.getByLabel('Password').fill(party.password);
   await btn(page, 'Log in').click();
   await btn(page, 'Log out').click();
   await page.getByLabel('Password').waitFor();

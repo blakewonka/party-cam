@@ -10,15 +10,20 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from '../server/app.ts';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-export const PASSWORD = 'test-password';
-let server, app, dataDir, url, browser;
+export const ORGANIZER = 'organizer-password';
+/** The party most tests use. */
+export const party = { code: '', password: '', name: 'Test party' };
+let server, app, dataDir, url, browser, cookie;
 
 before(async () => {
   dataDir = mkdtempSync(join(tmpdir(), 'party-cam-'));
-  app = createApp({ dataDir, password: PASSWORD, distDir: fileURLToPath(new URL('../dist', import.meta.url)) });
+  app = await createApp({ dataDir, organizerPassword: ORGANIZER, distDir: fileURLToPath(new URL('../dist', import.meta.url)) });
   server = createServer(app.handler);
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   url = `http://localhost:${server.address().port}/`;
+  const login = await fetch(`${url}api/organizer/login`, { method: 'POST', body: JSON.stringify({ password: ORGANIZER }) });
+  cookie = login.headers.get('set-cookie').split(';')[0];
+  Object.assign(party, await newParty());
   browser = await chromium.launch({
     args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream=device-count=2'],
   });
@@ -31,8 +36,17 @@ after(async () => {
   rmSync(dataDir, { recursive: true });
 });
 
+const defaults = { name: 'Test party', date: '', welcome: '', allowVideo: true, maxBytes: 5e9, endsAt: null, open: true };
+/** Sends one organizer request, past the page. */
+export async function manage(method, path, body) {
+  const res = await fetch(`${url}api/organizer/parties${path}`, { method, headers: { cookie }, body: body && JSON.stringify(body) });
+  assert.ok(res.ok, `${method} ${path}: ${res.status}`);
+  return res.status === 204 ? null : res.json();
+}
+export const newParty = async (change) => ({ ...defaults, ...change, ...await manage('POST', '', { ...defaults, ...change }) });
+
 /** The dashboard in its own browser session, logged in unless `password` is null. */
-export async function openHost(t, { password = PASSWORD, ...options } = {}) {
+export async function openHost(t, { at = party, password = at.password, path = `host-dashboard/${at.code}`, ...options } = {}) {
   const context = await browser.newContext(options);
   t.after(() => context.close());
   const page = await context.newPage();
@@ -40,16 +54,18 @@ export async function openHost(t, { password = PASSWORD, ...options } = {}) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   t.after(() => assert.deepEqual(errors, []));
-  await page.goto(`${url}host-dashboard`);
+  await page.goto(url + path);
   if (password !== null) {
     await page.getByLabel('Password').fill(password);
     await page.getByRole('button', { name: 'Log in' }).click();
   }
   return page;
 }
+/** The organizer's page, the same way. */
+export const openOrganizer = (t, options) => openHost(t, { password: ORGANIZER, path: 'organizer', ...options });
 
 // Opens the app on a phone-sized screen; `init` runs in the page before the app does.
-export async function open(t, { init, start = true, name = '', viewport = { width: 393, height: 852 }, ...options } = {}) {
+export async function open(t, { init, start = true, name = '', at = party, viewport = { width: 393, height: 852 }, ...options } = {}) {
   const context = await browser.newContext({ viewport, hasTouch: true, ...options });
   t.after(() => context.close());
   const page = await context.newPage();
@@ -68,7 +84,7 @@ export async function open(t, { init, start = true, name = '', viewport = { widt
     };
   });
   if (init) await page.addInitScript(init);
-  await page.goto(`${url}camera/`);
+  await page.goto(`${url}camera/${at.code}`);
   if (start) {
     const button = page.getByRole('button', { name: 'Start camera' });
     const live = page.locator('body[data-camera="live"]');
