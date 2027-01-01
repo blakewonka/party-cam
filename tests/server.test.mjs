@@ -295,7 +295,7 @@ test('a list from when there were logins keeps everything but the passwords', as
   app.close();
   // Back to how version 1 looked.
   const old = new DatabaseSync(join(dataDir, 'party.db'));
-  old.exec("ALTER TABLE parties ADD COLUMN passwordHash TEXT NOT NULL DEFAULT 'secret'; CREATE TABLE sessions (hash TEXT PRIMARY KEY, scope TEXT NOT NULL, expires INTEGER NOT NULL); PRAGMA user_version = 1");
+  old.exec("DROP TABLE posters; DROP TABLE images; ALTER TABLE parties ADD COLUMN passwordHash TEXT NOT NULL DEFAULT 'secret'; CREATE TABLE sessions (hash TEXT PRIMARY KEY, scope TEXT NOT NULL, expires INTEGER NOT NULL); PRAGMA user_version = 1");
   old.prepare("INSERT INTO parties (code, name, date, welcome, status, allowVideo, maxBytes, createdAt) VALUES ('abcd2345', 'Kept', '', 'Hi', 'closed', 0, 1e9, 5)").run();
   old.prepare("INSERT INTO media (id, party, owner, guest, size) VALUES (?, 'abcd2345', ?, 'Ana', 9)").run(id, sha256(key));
   old.exec("INSERT INTO events VALUES (1, 'abcd2345', 'Kept', 'password'), (2, 'abcd2345', 'Kept', 'closed')");
@@ -307,4 +307,54 @@ test('a list from when there were logins keeps everything but the passwords', as
   const now = new DatabaseSync(join(dataDir, 'party.db'), { readOnly: true });
   assert.doesNotMatch(JSON.stringify(now.prepare('SELECT sql FROM sqlite_master').all()), /password|sessions/i);
   now.close();
+});
+
+/* ---------- Posters ---------- */
+
+const qr = { id: 'qr', kind: 'qr', x: 50, y: 50, w: 56, dots: 'round', eyes: 'soft', color: '#000000', eyeColor: '#000000', background: '#ffffff', frame: 'none', frameColor: '#000000', middle: 'none', accent: '#ffd60a', image: null };
+const text = { id: 't', kind: 'text', x: 50, y: 10, text: '{name}', font: 'system', bold: true, size: 10, color: '#000000', align: 'center', w: 80, lines: 2 };
+const design = (change) => ({ version: 1, page: 'a4', landscape: false, background: { color: '#ffffff', image: null, dim: 0 }, items: [text, qr], ...change });
+const png = Buffer.concat([Buffer.from([0x89]), Buffer.from('PNG\r\n\x1a\n'), randomBytes(100)]);
+
+test('a design is kept per party', async (t) => {
+  const s = await serve(t), a = await s.party(), b = await s.party();
+  const at = (p) => `/${p.code}/poster`, read = async (p) => (await (await s.manage('GET', at(p))).json()).design;
+  assert.equal(await read(a), null);
+  assert.equal((await s.manage('PUT', at(a), design())).status, 204);
+  assert.deepEqual(await read(a), design());
+  assert.equal(await read(b), null);
+  assert.equal((await s.manage('PUT', at(a), design({ landscape: true }))).status, 204);
+  assert.equal((await read(a)).landscape, true);
+});
+
+test('damaged or dangerous designs are refused, and extras are dropped', async (t) => {
+  const s = await serve(t), p = await s.party(), put = (d) => s.manage('PUT', `/${p.code}/poster`, d);
+  const withText = (change) => design({ items: [{ ...text, ...change }, qr] }), withQr = (change) => design({ items: [{ ...qr, ...change }] });
+  for (const bad of [
+    {}, design({ version: 2 }), design({ page: 'a0' }), design({ items: [text] }), design({ items: [qr, { ...qr, id: 'two' }] }), design({ items: [qr, qr] }), design({ items: [null, qr] }),
+    design({ background: { color: 'url(x)', image: null, dim: 0 } }), design({ background: { color: '#ffffff', image: '../../etc', dim: 0 } }),
+    withText({ color: 'red;}' }), withText({ size: 1e9 }), withText({ x: -1 }), withText({ text: 'x'.repeat(501) }), withText({ font: 'constructor' }), withText({ kind: 'script' }), withText({ size: null }),
+    withQr({ w: 10 }), withQr({ middle: 'image' }),
+  ]) assert.equal((await put(bad)).status, 400, JSON.stringify(bad).slice(0, 200));
+  assert.equal((await put(withText({ onload: 'alert(1)' }))).status, 204);
+  assert.deepEqual((await (await s.manage('GET', `/${p.code}/poster`)).json()).design, design());
+});
+
+test('poster images belong to one party, are real images and go with it', async (t) => {
+  const s = await serve(t), a = await s.party({ name: 'A' }), b = await s.party({ name: 'B' });
+  const upload = (body, type = 'image/png', p = a) => s.call(`/api/organizer/parties/${p.code}/images`, { method: 'POST', body, headers: { 'content-type': type } });
+  assert.equal((await upload(Buffer.from('<svg onload=alert(1)></svg>'))).status, 415);
+  assert.equal((await upload(png, 'image/svg+xml')).status, 415);
+  assert.equal((await upload(Buffer.alloc(11e6))).status, 413);
+  const { id } = await (await upload(png)).json(), got = await s.manage('GET', `/${a.code}/images/${id}`);
+  assert.ok(png.equals(Buffer.from(await got.arrayBuffer())));
+  assert.match(got.headers.get('content-security-policy'), /sandbox/);
+  assert.equal((await s.manage('GET', `/${b.code}/images/${id}`)).status, 404);
+
+  await s.manage('PUT', `/${a.code}/poster`, design({ background: { color: '#ffffff', image: id, dim: 20 } }));
+  const copied = (await (await s.manage('POST', `/${b.code}/poster/copy`, { from: a.code })).json()).design;
+  assert.notEqual(copied.background.image, id);
+  assert.equal((await s.manage('DELETE', `/${a.code}`, { name: 'A' })).status, 204);
+  assert.deepEqual(readdirSync(join(s.dataDir, 'images')), [copied.background.image]);
+  assert.equal((await s.manage('GET', `/${b.code}/images/${copied.background.image}`)).status, 200);
 });

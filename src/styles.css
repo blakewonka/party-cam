@@ -14,35 +14,11 @@
   :focus-visible { outline-offset: 3px; }
 }
 
-/* The organizer's QR poster is the only thing that gets printed. */
+/* The organizer's poster is the only thing that gets printed. */
 #poster { display: none; }
-/* No margins: browsers would print the organizer's address there. */
 @page { margin: 0; }
 @media print {
-  html, body { background: #ffd60a; }
   body:has(#poster) > :not(#poster) { display: none; }
-  #poster {
-    --u: min(1vw, .7vh); /* fits A4, Letter and landscape alike */
-    position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: space-evenly;
-    padding: calc(5 * var(--u)) calc(7 * var(--u)); background: #ffd60a; color: #000; text-align: center;
-    -webkit-print-color-adjust: exact; print-color-adjust: exact;
-  }
-  #poster h1 { font-size: calc(13 * var(--u)); font-weight: 700; line-height: 1; letter-spacing: -.025em; text-wrap: balance; overflow-wrap: anywhere; }
-  #poster h1.medium { font-size: calc(9.5 * var(--u)); }
-  #poster h1.long { font-size: calc(6.5 * var(--u)); line-height: 1.05; }
-  #poster header p { margin-top: calc(1.8 * var(--u)); font-size: calc(3.2 * var(--u)); font-weight: 500; }
-  /* The code sits in the same kind of frame the camera shows when you tap to focus. */
-  #poster .finder {
-    --l: linear-gradient(#000 0 0); --w: calc(1 * var(--u)); --a: calc(9 * var(--u));
-    padding: calc(3.5 * var(--u));
-    background: var(--l) 0 0 / var(--a) var(--w), var(--l) 0 0 / var(--w) var(--a), var(--l) 100% 0 / var(--a) var(--w), var(--l) 100% 0 / var(--w) var(--a),
-      var(--l) 0 100% / var(--a) var(--w), var(--l) 0 100% / var(--w) var(--a), var(--l) 100% 100% / var(--a) var(--w), var(--l) 100% 100% / var(--w) var(--a);
-    background-repeat: no-repeat;
-  }
-  #poster .finder svg { display: block; width: calc(56 * var(--u)); height: calc(56 * var(--u)); border-radius: calc(4 * var(--u)); }
-  #poster h2 { font-size: calc(7 * var(--u)); font-weight: 700; line-height: 1.05; letter-spacing: -.03em; }
-  #poster footer > p { margin: calc(1.4 * var(--u)) auto 0; max-width: calc(62 * var(--u)); font-size: calc(3 * var(--u)); line-height: 1.35; text-wrap: balance; }
-  #poster .code { margin-top: calc(4 * var(--u)); font-size: calc(2.6 * var(--u)); }
-  #poster .code div { display: flex; justify-content: center; gap: calc(.9 * var(--u)); margin-top: calc(1.5 * var(--u)); }
-  #poster .code span { display: grid; place-items: center; width: calc(6 * var(--u)); height: calc(7.2 * var(--u)); border-radius: calc(1.4 * var(--u)); background: #000; color: #fff; font-size: calc(4.2 * var(--u)); font-weight: 600; }
+  #poster { display: block; position: fixed; inset: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  #poster svg { display: block; width: 100vw; height: 100vh; }
 }

@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import jsqr from 'jsqr';
-import { open, openHost, openOrganizer, btn, manage, mode, newParty, shoot } from './helpers.mjs';
+import { open, openHost, openOrganizer, btn, manage, mode, newParty, scan, shoot } from './helpers.mjs';
 
-const jsQR = jsqr.default ?? jsqr; // the package predates modules
 const dialog = (page) => page.getByRole('dialog');
 
 test('the organizer creates a party, and its links work', async (t) => {
@@ -33,21 +31,11 @@ test('the QR code scans as the guest link, on the page and on the printed poster
   const party = await newParty({ name: 'QR' }), page = await openOrganizer(t, { deviceScaleFactor: 2 });
   await page.locator(`a[href="#${party.code}"]`).click();
   const link = `${new URL(page.url()).origin}/camera/${party.code}`;
-  const scan = async (locator) => {
-    const image = (await locator.screenshot()).toString('base64');
-    const { data, width, height } = await page.evaluate(async (base64) => {
-      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))]));
-      const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
-      context.drawImage(bitmap, 0, 0);
-      return { data: [...context.getImageData(0, 0, bitmap.width, bitmap.height).data], width: bitmap.width, height: bitmap.height };
-    }, image);
-    return jsQR(Uint8ClampedArray.from(data), width, height)?.data;
-  };
   assert.equal(await scan(page.getByRole('img', { name: 'QR code for the camera' })), link);
   await page.emulateMedia({ media: 'print' });
   await page.setViewportSize({ width: 595, height: 842 });
   assert.equal(await scan(page.locator('#poster svg')), link);
-  assert.match(await page.locator('#poster').innerText(), /QR[\s\S]*Scan\. Snap\. Share\./);
+  assert.match(await page.locator('#poster').textContent(), /QR[\s\S]*Scan\. Snap\. Share\./);
   assert.ok(await page.locator('#poster').evaluate((el) => el.scrollHeight <= innerHeight && el.scrollWidth <= innerWidth), 'poster fits one page');
 });
 

@@ -14,6 +14,7 @@ import { createParty, useOverview } from './api.ts';
 import { CopyRow, GuestInvite, hostLink } from './Invite.tsx';
 import { PartyDetails } from './PartyDetails.tsx';
 import { PartyForm } from './PartyForm.tsx';
+import { PosterEditor } from './poster/PosterEditor.tsx';
 
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -37,11 +38,13 @@ const useSelected = () => useSyncExternalStore(onHash, () => location.hash.slice
 
 export function OrganizerPage() {
   const { overview, offline, refresh } = useOverview();
-  const selected = useSelected();
+  const [selected, view] = useSelected().split('/');
   const party = overview?.parties.find(({ code }) => code === selected);
   return (
     <div className="min-h-dvh bg-surface text-default">
-      {overview && (party
+      {overview && (party && view === 'poster'
+        ? <PosterEditor key={party.code} party={party} others={overview.parties.filter((other) => other !== party)} />
+        : party
         ? <PartyDetails key={party.code} party={party} activity={overview.activity.filter(({ code }) => code === party.code)} offline={offline} refresh={refresh} />
         : <Parties overview={overview} offline={offline} refresh={refresh} />)}
       {!overview && offline && <div className="p-5 max-w-lg mx-auto"><Offline /></div>}

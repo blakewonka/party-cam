@@ -10,7 +10,8 @@ A party camera that runs in the browser. Every party has its own code, and every
 
 - **Camera:** front and back cameras, flash, timer, pinch to zoom, tap and slide up or down for brightness, automatic color, and a gallery on the phone.
 - **Sharing:** everything a guest takes is kept on their phone and sent to the host in the background, also after being offline. Guests are told this before they start. Deleting a photo takes it back from the host too.
-- **Organizer:** counts, storage and activity for every party, guest links with a QR code to print, and controls. Guests can only take photos while a party is open; ones taken in time still arrive for 24 hours after it closes.
+- **Organizer:** counts, storage and activity for every party, guest links with a QR code, and controls. Guests can only take photos while a party is open; ones taken in time still arrive for 24 hours after it closes.
+- **Poster designer:** each party's QR poster starts from a template; text, fonts, colors, images, shapes, page size and the QR code's look can all be changed, and everything can be dragged. It checks that the code still scans, and prints or downloads as an image.
 - **Host dashboard:** updates by itself, with who took what, full-screen viewing, download and delete.
 
 ## Run
@@ -39,7 +40,8 @@ Browsers only allow camera access over HTTPS or on `localhost`, so phones need a
 | `src/engine` | Camera, zoom, recording, image processing and storage on the phone. No React |
 | `src/camera` | The guest's screens, and sharing in the background |
 | `src/dashboard` | The host's screens |
-| `src/organizer` | The organizer's screens |
+| `src/organizer` | The organizer's screens, with the poster designer in `poster` |
+| `src/poster` | Draws a poster from its design, for the screen, the printer and the download. Templates and fonts are here |
 | `src/ui` | Pieces both use. Buttons, icons and inputs are OpenAI's [Apps SDK UI](https://github.com/openai/apps-sdk-ui) |
 | `server` | Serves the pages, receives photos, keeps them on disk with a SQLite list |
 

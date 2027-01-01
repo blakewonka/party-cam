@@ -1,6 +1,7 @@
 // Shared browser setup; needs `npm run build` first. Test files run in parallel, each with its own browser and server.
 import { after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import jsqr from 'jsqr';
 import { createRequire } from 'node:module';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -126,3 +127,25 @@ export const newest = (page) => page.evaluate(async () => {
   const [r, g, b] = sum.map((v) => v / (d.length / 4));
   return { width: bmp.width, height: bmp.height, r, g, b, facing: p.facing, type: p.blob.type };
 });
+
+const jsQR = jsqr.default ?? jsqr; // the package predates modules
+/** What a phone would read from a picture, or from a part of the page. */
+export async function scan(target, page = target.page()) {
+  const image = (Buffer.isBuffer(target) ? target : await target.screenshot()).toString('base64');
+  // A few sizes, like a phone coming closer.
+  for (const size of [1200, 600, 420, 300, 240]) {
+    const { pixels, width, height } = await page.evaluate(async ([base64, size]) => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))]));
+      const scale = Math.min(1, size / bitmap.width), width = Math.round(bitmap.width * scale), height = Math.round(bitmap.height * scale);
+      const context = new OffscreenCanvas(width, height).getContext('2d');
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(bitmap, 0, 0, width, height);
+      const { data } = context.getImageData(0, 0, width, height);
+      let pixels = '';
+      for (let i = 0; i < data.length; i += 32768) pixels += String.fromCharCode(...data.subarray(i, i + 32768));
+      return { pixels: btoa(pixels), width, height };
+    }, [image, size]);
+    const found = jsQR(new Uint8ClampedArray(Buffer.from(pixels, 'base64')), width, height)?.data;
+    if (found) return found;
+  }
+}

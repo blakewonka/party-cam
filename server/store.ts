@@ -1,11 +1,12 @@
 // Parties, and their photos and videos on disk with a SQLite list of them.
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, readdirSync, rmSync, statfsSync } from 'node:fs';
-import { rename, rm } from 'node:fs/promises';
+import { copyFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { EXTENSIONS, type HostItem, type MediaType, type UploadInfo } from '../src/shared/media.ts';
 import type { Activity, EventKind, PartyOverview, PartySettings, PartyState } from '../src/shared/party.ts';
-import { newCode } from './secrets.ts';
+import { imagesIn, withImages, type IMAGE_TYPES, type Poster } from '../src/shared/poster.ts';
+import { newCode, newId } from './secrets.ts';
 
 export interface StoredItem extends HostItem { crc: number }
 export interface Party extends PartySettings {
@@ -13,6 +14,10 @@ export interface Party extends PartySettings {
 }
 type PartyRow = Omit<Party, 'state' | 'allowVideo' | 'first'> & { status: PartyState; allowVideo: number; first: number };
 type MediaRow = { id: string; party: string; owner: string; deleted: number };
+
+export type ImageType = (typeof IMAGE_TYPES)[number];
+/** Unused poster images are kept this long, so undoing in the designer still works. */
+const UNUSED_MS = 24 * 3600e3;
 
 const ITEM = 'id, guest, createdAt, type, width, height, duration, size, crc';
 /** Uploads by one guest this close together are one line of activity. */
@@ -27,12 +32,15 @@ export class Store {
   #db: DatabaseSync;
   #media: string;
   #incoming: string;
+  #images: string;
   /** Changes whenever a list does, so a dashboard can ask "anything new?". */
   revision = Date.now();
 
   constructor(dataDir: string) {
     this.#media = join(dataDir, 'media');
     this.#incoming = join(dataDir, 'incoming');
+    this.#images = join(dataDir, 'images');
+    mkdirSync(this.#images, { recursive: true });
     mkdirSync(this.#media, { recursive: true });
     mkdirSync(this.#incoming, { recursive: true });
     for (const name of readdirSync(this.#incoming)) rmSync(join(this.#incoming, name)); // cut-off uploads
@@ -40,7 +48,7 @@ export class Store {
     this.#db = new DatabaseSync(path);
     this.#db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON');
     const { user_version: version } = this.#db.prepare('PRAGMA user_version').get() as { user_version: number };
-    if (version < 2) this.#upgrade(version, existed ? join(dataDir, `before-upgrade-${Date.now()}.db`) : null);
+    if (version < 3) this.#upgrade(version, existed ? join(dataDir, `before-upgrade-${Date.now()}.db`) : null);
   }
 
   /** Brings an older list up to date, keeping a copy of it. All of it happens, or nothing. */
@@ -50,8 +58,11 @@ export class Store {
     this.#db.exec('BEGIN IMMEDIATE');
     try {
       if (version === 1) this.#db.exec('ALTER TABLE parties DROP COLUMN passwordHash; DROP TABLE sessions; DELETE FROM events WHERE kind = \'password\''); // from when there were logins
-      else this.#createParties(old);
-      this.#db.exec('PRAGMA user_version = 2; COMMIT');
+      else if (version === 0) this.#createParties(old);
+      this.#db.exec(`
+        CREATE TABLE posters (party TEXT PRIMARY KEY REFERENCES parties(code) ON DELETE CASCADE, design TEXT NOT NULL);
+        CREATE TABLE images (id TEXT PRIMARY KEY, party TEXT NOT NULL REFERENCES parties(code) ON DELETE CASCADE, type TEXT NOT NULL, size INTEGER NOT NULL, addedAt INTEGER NOT NULL);
+        PRAGMA user_version = 3; COMMIT`);
     } catch (error) {
       this.#db.exec('ROLLBACK');
       this.#db.close();
@@ -116,8 +127,10 @@ export class Store {
 
   async removeParty({ code, name }: Party) {
     const ids = this.#db.prepare('SELECT id FROM media WHERE party = ?').all(code) as { id: string }[];
+    const images = this.#imagesOf(code);
     this.#db.prepare('DELETE FROM parties WHERE code = ?').run(code);
     this.#log(code, name, 'deleted');
+    for (const { id } of images) await rm(this.imagePath(id), { force: true });
     for (const { id } of ids) await this.#removeFiles(id);
   }
 
@@ -186,5 +199,51 @@ export class Store {
   async #removeFiles(id: string) {
     const names = [...Object.keys(EXTENSIONS).map((type) => this.filePath({ id, type: type as MediaType })), this.thumbPath(id)];
     await Promise.all(names.map((name) => rm(name, { force: true })));
+  }
+
+  /* ---------- Posters ---------- */
+
+  poster(party: string) {
+    const row = this.#db.prepare('SELECT design FROM posters WHERE party = ?').get(party) as { design: string } | undefined;
+    return row ? JSON.parse(row.design) as Poster : null;
+  }
+
+  async savePoster(party: string, design: Poster) {
+    this.#db.prepare('INSERT INTO posters (party, design) VALUES (?, ?) ON CONFLICT(party) DO UPDATE SET design = excluded.design').run(party, JSON.stringify(design));
+    const used = imagesIn(design), old = Date.now() - UNUSED_MS;
+    for (const { id, addedAt } of this.#imagesOf(party)) if (!used.has(id) && addedAt < old) await this.#removeImage(id);
+  }
+
+  /** Gives a party another one's design, with its own copies of the images. */
+  async copyPoster(from: string, to: string) {
+    const design = this.poster(from);
+    if (!design) return null;
+    const ids = new Map<string, string>();
+    for (const id of imagesIn(design)) {
+      const image = this.image(from, id);
+      if (!image) continue;
+      const copy = newId();
+      await copyFile(this.imagePath(id), this.imagePath(copy));
+      this.#db.prepare('INSERT INTO images (id, party, type, size, addedAt) VALUES (?, ?, ?, ?, ?)').run(copy, to, image.type, image.size, Date.now());
+      ids.set(id, copy);
+    }
+    const copied = withImages(design, ids);
+    await this.savePoster(to, copied);
+    return copied;
+  }
+
+  imagePath(id: string) { return join(this.#images, id); }
+  image(party: string, id: string) { return this.#db.prepare('SELECT type, size FROM images WHERE id = ? AND party = ?').get(id, party) as { type: ImageType; size: number } | undefined; }
+  imageCount(party: string) { return this.#imagesOf(party).length; }
+  async addImage(party: string, type: ImageType, data: Buffer) {
+    const id = newId();
+    await writeFile(this.imagePath(id), data, { flag: 'wx' });
+    this.#db.prepare('INSERT INTO images (id, party, type, size, addedAt) VALUES (?, ?, ?, ?, ?)').run(id, party, type, data.length, Date.now());
+    return id;
+  }
+  #imagesOf(party: string) { return this.#db.prepare('SELECT id, addedAt FROM images WHERE party = ?').all(party) as { id: string; addedAt: number }[]; }
+  async #removeImage(id: string) {
+    this.#db.prepare('DELETE FROM images WHERE id = ?').run(id);
+    await rm(this.imagePath(id), { force: true });
   }
 }

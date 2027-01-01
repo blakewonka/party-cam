@@ -50,9 +50,9 @@ export class Body {
 }
 
 /** A small JSON object from the request. */
-export async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+export async function readJson(req: IncomingMessage, max = 10_000): Promise<Record<string, unknown>> {
   const size = Number(req.headers['content-length'] ?? NaN);
-  if (!(size <= 10_000)) throw new HttpError(413, 'Too long');
+  if (!(size <= max)) throw new HttpError(413, 'Too long');
   let value: unknown;
   try { value = JSON.parse((await new Body(req).take(size)).toString()); } catch { /* refused below */ }
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'Unreadable request');

@@ -9,9 +9,10 @@ import { pipeline } from 'node:stream/promises';
 import { crc32 } from 'node:zlib';
 import { EXTENSIONS, MAX_NAME_LENGTH, MAX_THUMB_BYTES, isVideoType, maxBytes, mediaName, type HostItem, type MediaType, type UploadInfo } from '../src/shared/media.ts';
 import { CODE_PATTERN, GRACE_MS, MAX_PARTY_NAME, MAX_WELCOME, MIN_PARTY_BYTES, type Overview, type PartyInfo, type PartySettings } from '../src/shared/party.ts';
+import { IMAGE_ID, IMAGE_TYPES, MAX_IMAGES, MAX_IMAGE_BYTES, checkPoster } from '../src/shared/poster.ts';
 import { Body, HttpError, done, json, limiter, readJson, sendFile } from './http.ts';
 import { sha256 } from './secrets.ts';
-import { Store, type Party } from './store.ts';
+import { Store, type ImageType, type Party } from './store.ts';
 import { zip, zipSize, type ZipEntry } from './zip.ts';
 
 export interface AppOptions {
@@ -28,7 +29,7 @@ const KEEP_FREE_BYTES = 500e6;
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
 };
-const PAGE_POLICY = "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const PAGE_POLICY = "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 const whole = (value: unknown, max: number): value is number => Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= max;
 
@@ -44,6 +45,9 @@ function checkInfo(text: string): UploadInfo {
 }
 
 const isJpeg = (b: Buffer) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+const IMAGE_STARTS: Record<ImageType, (b: Buffer) => boolean> = {
+  'image/jpeg': isJpeg, 'image/png': (b) => b.toString('latin1', 1, 4) === 'PNG', 'image/webp': (b) => b.toString('latin1', 8, 12) === 'WEBP',
+};
 /** The contents must match the claimed type: the host's browser is going to open them. */
 function looksLike(type: MediaType, start: Buffer) {
   if (type === 'image/jpeg') return isJpeg(start);
@@ -226,6 +230,8 @@ export function createApp({ dataDir, distDir, maxStorageBytes = 20e9, trustProxy
       const given = await readJson(req), settings = checkSettings(given, maxStorageBytes);
       return json(res, 201, { code: store.addParty(settings, given.open === true).code });
     }
+    const poster = /^(\w+) \/parties\/([^/]+)\/(poster|poster\/copy|images|images\/[^/]+)$/.exec(route);
+    if (poster) return posterApi(req, res, partyFor(poster[2]), `${poster[1]} ${poster[3]}`);
     const one = /^(\w+) \/parties\/([^/]+)(\/open|\/close)?$/.exec(route);
     const party = one && store.party(one[2]);
     if (!party) throw new HttpError(404, 'This party doesn’t exist anymore.');
@@ -238,6 +244,36 @@ export function createApp({ dataDir, distDir, maxStorageBytes = 20e9, trustProxy
       return done(res);
     }
     throw new HttpError(404, 'Not found');
+  }
+
+  /* ---------- A party's poster ---------- */
+
+  async function posterApi(req: IncomingMessage, res: ServerResponse, { code }: Party, route: string) {
+    if (route === 'GET poster') return json(res, 200, { design: store.poster(code) });
+    if (route === 'PUT poster') {
+      const design = checkPoster(await readJson(req, 200_000));
+      if (!design) throw new HttpError(400, 'This design can’t be saved.');
+      await store.savePoster(code, design);
+      return done(res);
+    }
+    if (route === 'POST poster/copy') {
+      const from = (await readJson(req)).from;
+      if (typeof from !== 'string' || from === code || !store.party(from)) throw new HttpError(400, 'This party doesn’t exist anymore.');
+      return json(res, 200, { design: await store.copyPoster(from, code) });
+    }
+    if (route === 'POST images') {
+      const type = req.headers['content-type'] as ImageType, size = Number(req.headers['content-length'] ?? NaN);
+      if (!IMAGE_TYPES.includes(type)) throw new HttpError(415, 'Use a JPEG, PNG or WebP image.');
+      if (!(size > 12 && size <= MAX_IMAGE_BYTES)) throw new HttpError(413, 'This image is too large.');
+      if (store.imageCount(code) >= MAX_IMAGES) throw new HttpError(409, 'This poster has had too many images. Try again tomorrow.');
+      if (store.freeBytes() - size < KEEP_FREE_BYTES) throw new HttpError(507, 'The storage is full');
+      const data = await new Body(req).take(size);
+      if (!IMAGE_STARTS[type](data)) throw new HttpError(415, 'This file isn’t an image.');
+      return json(res, 201, { id: await store.addImage(code, type, data) });
+    }
+    const id = /^GET images\/(.+)$/.exec(route)?.[1], image = id && IMAGE_ID.test(id) ? store.image(code, id) : undefined;
+    if (!image) throw new HttpError(404, 'Not found');
+    return sendFile(req, res, store.imagePath(id!), image.size, { ...MEDIA_HEADERS, 'content-type': image.type });
   }
 
   async function page(req: IncomingMessage, res: ServerResponse, url: URL) {
