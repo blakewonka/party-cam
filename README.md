@@ -36,6 +36,10 @@ Browsers only allow camera access over HTTPS or on `localhost`, so phones need a
 
 **Everything is open.** Anyone who can open `/` or `/organizer` can see, change and delete every party and its photos, and anyone with a party's code can see, download and delete that party's photos. On the internet that means everyone who finds the address, so put your own protection in front of `/organizer` and `/api/organizer` before hosting it.
 
+## Website without a server
+
+GitHub Pages only serves fixed files, so it gets the camera and gallery alone: photos stay on each phone, and there are no parties, uploads or dashboards. Every push to `main` publishes it (`.github/workflows/pages.yml`), once Settings › Pages has "GitHub Actions" as its source. `npm run build:pages` makes it in `dist-pages/`.
+
 ## Code
 
 | Folder | What it does |

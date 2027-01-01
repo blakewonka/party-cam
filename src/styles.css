@@ -8,6 +8,8 @@
 @import "../node_modules/@openai/apps-sdk-ui/dist/es/styles/globals.css";
 @import "./motion.css";
 @source "../node_modules/@openai/apps-sdk-ui";
+/* Named because the website without a server is built from another folder. */
+@source "../src";
 
 @layer base {
   html, body, #root { min-height: 100%; margin: 0; }

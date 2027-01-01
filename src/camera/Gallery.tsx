@@ -10,6 +10,7 @@ import { toast } from '../ui/Toast.tsx';
 import { Viewer, viewerPicture } from '../ui/Viewer.tsx';
 import { canShare, download, shareFiles, thumbUrl } from './files.ts';
 import { remove } from './library.ts';
+import { standalone } from './standalone.ts';
 
 const isVideo = (item: Item) => isVideoType(item.blob.type);
 const noun = (item: Item) => (isVideo(item) ? 'video' : 'photo');
@@ -20,7 +21,7 @@ const SHARING = {
   private: { icon: Lock, text: 'only on this phone' },
   shared: null,
 };
-const sharing = (item: Item) => SHARING[item.upload ?? 'private'];
+const sharing = (item: Item) => (standalone ? null : SHARING[item.upload ?? 'private']);
 
 async function askAndRemove(items: Item[]) {
   const what = items.length === 1 ? `this ${noun(items[0])}` : `${items.length} ${items.every(isVideo) ? 'videos' : items.some(isVideo) ? 'items' : 'photos'}`;
@@ -90,6 +91,7 @@ const pictureOf = (item: Item | null) => (item && !isVideo(item) ? document.quer
 
 /** One line on what the host can see. */
 function SharingStatus({ items }: { items: readonly Item[] }) {
+  if (standalone) return <p id="sharing" className="text-sm text-secondary text-center text-balance px-5 pb-3">Only on this phone. Save the ones you want to keep.</p>;
   const count = (upload: Item['upload']) => items.filter((item) => item.upload === upload).length;
   const waiting = count('waiting'), refused = count('refused'), hidden = count(undefined);
   const parts = [waiting && `${waiting} waiting to be shared`, refused && `${refused} couldn’t be shared`, hidden && `${hidden} only on this phone`].filter(Boolean);

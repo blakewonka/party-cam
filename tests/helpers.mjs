@@ -55,6 +55,18 @@ export async function openHost(t, { at = party, path = `host-dashboard/${at.code
   await page.goto(url + path);
   return page;
 }
+/** Any address, in a phone-sized browser of its own with a camera. */
+export async function openPage(t, address) {
+  const context = await browser.newContext({ viewport: { width: 393, height: 852 }, hasTouch: true });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  t.after(() => assert.deepEqual(errors, []));
+  await page.goto(address);
+  return page;
+}
 /** The organizer's page, the same way. */
 export const openOrganizer = (t, options) => openHost(t, { path: 'organizer', ...options });
 

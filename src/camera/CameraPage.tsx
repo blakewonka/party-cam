@@ -10,6 +10,7 @@ import { cameraState, createController, type Controller } from './controller.ts'
 import { download } from './files.ts';
 import { Gallery } from './Gallery.tsx';
 import { hasAgreed } from './guest.ts';
+import { nobody, standalone } from './standalone.ts';
 import { add, foundFirstParty, itemsAt, library, loadLibrary } from './library.ts';
 
 /** Resolves true if it was saved; otherwise the person has been told. */
@@ -29,6 +30,7 @@ async function save(item: Item) {
 const code = codeInAddress();
 
 export function CameraPage() {
+  if (standalone) return <Party party={nobody} />;
   return code ? <PartyGate code={code} /> : <CodeForm page="camera" />;
 }
 
@@ -49,7 +51,7 @@ function Party({ party }: { party: PartyInfo }) {
   const open = party.state === 'open';
 
   useEffect(() => {
-    setController(createController({ video: video.current!, preview: preview.current!, frame: frame.current!, focus: focus.current! }, (item) => save({ ...item, party: party.code })));
+    setController(createController({ video: video.current!, preview: preview.current!, frame: frame.current!, focus: focus.current! }, (item) => save(standalone ? item : { ...item, party: party.code })));
     loadLibrary().catch(console.error);
   }, []);
   useEffect(() => { if (party.first) foundFirstParty(party.code); }, [party.first, party.code]);

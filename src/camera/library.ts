@@ -4,6 +4,7 @@ import { maxBytes, type MediaType, type UploadInfo } from '../shared/media.ts';
 import type { PartyInfo } from '../shared/party.ts';
 import { createState } from '../ui/state.ts';
 import { getGuest } from './guest.ts';
+import { standalone } from './standalone.ts';
 
 /** Newest first, from every party this phone has been to. */
 export const library = createState<readonly Item[]>([]);
@@ -30,6 +31,11 @@ export function foundFirstParty(code: string) {
 }
 
 export async function add(item: Item) {
+  if (standalone) {
+    await addItem(item);
+    library.set([item, ...library.get()]);
+    return;
+  }
   const tooLarge = item.blob.size > maxBytes(item.blob.type);
   const ready: Item = { ...item, upload: tooLarge ? 'refused' : 'waiting', ...(tooLarge && { reason: 'It’s too large to share.' }) };
   await addItem(ready);
@@ -88,7 +94,7 @@ async function send(item: Item, party: string) {
 
 /** Sends everything that's waiting, one at a time, and keeps trying until it's done. */
 async function share() {
-  if (!getGuest()) return;
+  if (standalone || !getGuest()) return;
   if (running) { again = true; return; }
   running = true;
   clearTimeout(timer);

@@ -8,9 +8,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:pages": "tsc && vite build --config vite.pages.config.ts",
     "start": "npm run build && node --env-file-if-exists=.env server/index.ts",
     "phone": "npm run build && node --env-file-if-exists=.env server/index.ts --wifi",
-    "test": "npm run build && node --test --test-concurrency=4 \"tests/*.test.mjs\"",
+    "test": "npm run build && npm run build:pages && node --test --test-concurrency=4 \"tests/*.test.mjs\"",
     "test:unit": "node --test tests/unit.test.mjs tests/server.test.mjs"
   },
   "dependencies": {
