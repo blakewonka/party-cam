@@ -6,6 +6,7 @@ A party camera that runs in the browser. Every party has its own code, and every
 |---|---|---|
 | Guest | `/camera/<code>` | Takes photos and videos |
 | Host | `/host-dashboard/<code>` | Sees everything from their party |
+| Organizer | `/` | Home: every party's links, the latest photos, storage and activity |
 | Organizer | `/organizer` | Creates, edits, opens, closes and watches all parties |
 
 - **Camera:** front and back cameras, flash, timer, pinch to zoom, tap and slide up or down for brightness, automatic color, and a gallery on the phone.
@@ -20,7 +21,7 @@ Needs Node 24 or newer.
 
 ```sh
 npm install
-npm start     # http://localhost:8080/organizer
+npm start     # http://localhost:8080
 ```
 
 Settings are in `.env.example`; copy it to `.env` to change them. Photos are kept in `data/`, which is not part of the repository.
@@ -29,9 +30,11 @@ Photos from before there were several parties move into a first one, "My party".
 
 `npm run dev` does the same with instant updates while editing.
 
-Browsers only allow camera access over HTTPS or on `localhost`, so phones need an HTTPS address. To host it, run `npm start` on a server with a permanent disk, behind something that provides HTTPS, and set `HOST=0.0.0.0` and `TRUST_PROXY=1`.
+Browsers only allow camera access over HTTPS or on `localhost`, so phones need an HTTPS address.
 
-**There are no passwords.** Anyone who can open `/organizer` can see, change and delete every party and its photos, and anyone with a party's code can see, download and delete that party's photos. On the internet that means everyone who finds the address, so put your own protection in front of `/organizer` and `/api/organizer` before hosting it.
+**On your own Wi-Fi:** `npm run phone` also serves `https://<this computer's address>:8443` and prints it. Open the organizer there, so links and QR codes get that address. The certificate is made on this computer, so each phone warns once; continue past it. Everyone on the Wi-Fi can open the organizer too. To host it, run `npm start` on a server with a permanent disk, behind something that provides HTTPS, and set `HOST=0.0.0.0` and `TRUST_PROXY=1`.
+
+**Everything is open.** Anyone who can open `/` or `/organizer` can see, change and delete every party and its photos, and anyone with a party's code can see, download and delete that party's photos. On the internet that means everyone who finds the address, so put your own protection in front of `/organizer` and `/api/organizer` before hosting it.
 
 ## Code
 

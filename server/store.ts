@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statfsSync } from 'node:fs'
 import { copyFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { EXTENSIONS, type HostItem, type MediaType, type UploadInfo } from '../src/shared/media.ts';
-import type { Activity, EventKind, PartyOverview, PartySettings, PartyState } from '../src/shared/party.ts';
+import type { Activity, EventKind, LatestItem, PartyOverview, PartySettings, PartyState } from '../src/shared/party.ts';
 import { imagesIn, withImages, type IMAGE_TYPES, type Poster } from '../src/shared/poster.ts';
 import { newCode, newId } from './secrets.ts';
 
@@ -140,6 +140,11 @@ export class Store {
         COALESCE(SUM(m.size), 0) AS bytes, MAX(m.receivedAt) AS lastAt
       FROM parties p LEFT JOIN media m ON m.party = p.code AND m.deleted = 0 GROUP BY p.code ORDER BY p.createdAt DESC`).all() as unknown as (PartyRow & { items: number; videos: number; guests: number; bytes: number; lastAt: number | null })[];
     return rows.map(({ items, videos, guests, bytes, lastAt, ...row }) => ({ ...toParty(row), photos: items - videos, videos, guests, bytes, lastAt }));
+  }
+
+  latest(limit = 12) {
+    return this.#db.prepare(`SELECT m.id, p.code, p.name AS party, m.guest, m.type, m.duration, m.receivedAt FROM media m JOIN parties p ON p.code = m.party
+      WHERE m.deleted = 0 ORDER BY m.receivedAt DESC, m.createdAt DESC LIMIT ?`).all(limit) as unknown as LatestItem[];
   }
 
   /** What happened lately, newest first. */

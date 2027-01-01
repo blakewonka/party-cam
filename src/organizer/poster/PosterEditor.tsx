@@ -77,10 +77,10 @@ function Editor({ party, others, start }: Props & { start: Poster }) {
         </main>
         <aside aria-label="Poster settings" className="flex-1 md:flex-none md:w-85 min-h-0 overflow-y-auto bg-surface border-t md:border-t-0 md:border-l border-subtle p-5">
           <div id="scan" role="status" data-scan={scan} className="mb-5">
-            {scan === 'good' && <p className="flex items-center gap-1.5 text-sm text-secondary"><CheckCircle width={18} height={18} className="text-success" />The QR code scans</p>}
+            {scan === 'good' && <p className="appear flex items-center gap-1.5 text-sm text-secondary"><CheckCircle width={18} height={18} className="text-success" />The QR code scans</p>}
             {scan === 'checking' && <p className="text-sm text-secondary">Checking the QR code…</p>}
-            {scan === 'contrast' && <Alert color="warning" variant="soft" title="Phones may not read this QR code" description="Make its dots and corners darker, or its card lighter." />}
-            {scan === 'bad' && <Alert color="danger" variant="soft" title="This QR code doesn’t scan" description="Move things away from it, or try simpler dots or a smaller logo." />}
+            {scan === 'contrast' && <Alert className="appear" color="warning" variant="soft" title="Phones may not read this QR code" description="Make its dots and corners darker, or its card lighter." />}
+            {scan === 'bad' && <Alert className="appear" color="danger" variant="soft" title="This QR code doesn’t scan" description="Move things away from it, or try simpler dots or a smaller logo." />}
           </div>
           <Panel party={party} others={others} poster={poster} content={content} imageUrl={imageUrl} change={change} selected={selected} select={select} />
         </aside>

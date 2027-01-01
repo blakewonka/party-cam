@@ -20,6 +20,8 @@ export interface AppOptions {
   /** The built pages; leave out when something else serves them. */
   distDir?: string;
   maxStorageBytes?: number;
+  /** Where phones on the same Wi-Fi find this, to show to the organizer. */
+  wifi?: string | null;
   /** Only behind a proxy that sets X-Forwarded-For itself. */
   trustProxy?: boolean;
 }
@@ -78,7 +80,7 @@ export function pageFor(path: string) {
   return page && CODE_PATTERN.test(code) ? page : path;
 }
 
-export function createApp({ dataDir, distDir, maxStorageBytes = 20e9, trustProxy = false }: AppOptions) {
+export function createApp({ dataDir, distDir, maxStorageBytes = 20e9, wifi = null, trustProxy = false }: AppOptions) {
   const store = new Store(dataDir);
   const uploads = limiter(1500, 10 * 60e3); // generous: a whole party can share one address
 
@@ -223,7 +225,7 @@ export function createApp({ dataDir, distDir, maxStorageBytes = 20e9, trustProxy
 
   async function organizerApi(req: IncomingMessage, res: ServerResponse, route: string) {
     if (route === 'GET /parties') {
-      const overview: Overview = { parties: store.parties(), activity: store.activity(), usedBytes: store.usedBytes(), maxBytes: maxStorageBytes, freeBytes: store.freeBytes() };
+      const overview: Overview = { parties: store.parties(), latest: store.latest(), activity: store.activity(), wifi, usedBytes: store.usedBytes(), maxBytes: maxStorageBytes, freeBytes: store.freeBytes() };
       return json(res, 200, overview);
     }
     if (route === 'POST /parties') {

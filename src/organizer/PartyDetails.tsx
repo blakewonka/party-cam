@@ -5,11 +5,12 @@ import { Input } from '@openai/apps-sdk-ui/components/Input';
 import { formatBytes } from '../shared/media.ts';
 import { type Activity, type PartyOverview } from '../shared/party.ts';
 import { Modal } from '../ui/Modal.tsx';
+import { Presence } from '../ui/motion.tsx';
 import { formatDate, partyPath } from '../ui/party.tsx';
 import { toast } from '../ui/Toast.tsx';
 import { deleteParty, editParty, setPartyOpen } from './api.ts';
 import { CopyRow, GuestInvite, hostLink } from './Invite.tsx';
-import { ActivityList, Offline, StateBadge, Stats } from './OrganizerPage.tsx';
+import { ActivityList, Offline, StateBadge, Stats } from './parts.tsx';
 import { PartyForm } from './PartyForm.tsx';
 
 const WHAT = {
@@ -70,7 +71,7 @@ export function PartyDetails({ party, activity, offline, refresh }: Props) {
             <Stats party={party} />
             <div>
               <div role="progressbar" aria-label="Storage used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(Math.min(1, party.bytes / party.maxBytes) * 100)} className="h-1.5 rounded-full bg-surface-tertiary overflow-hidden">
-                <div className="h-full rounded-full bg-primary-solid" style={{ width: `${Math.min(100, party.bytes / party.maxBytes * 100)}%` }} />
+                <div className="grow-bar h-full rounded-full bg-primary-solid" style={{ transform: `translateX(${Math.min(100, party.bytes / party.maxBytes * 100) - 100}%)` }} />
               </div>
               <p className="text-xs text-secondary mt-1.5">{formatBytes(party.bytes)} of {formatBytes(party.maxBytes)} used{!party.allowVideo && ' · Photos only'}</p>
             </div>
@@ -78,7 +79,7 @@ export function PartyDetails({ party, activity, offline, refresh }: Props) {
           <Card title="Invite guests"><GuestInvite party={party} /></Card>
           <Card title="Host access">
             <CopyRow label="Host link" text={hostLink(code)} what="Host link" />
-            <p className="text-sm text-secondary text-pretty">There’s no password: anyone with this link or the party code can see, download and delete this party’s photos.</p>
+            <p className="text-sm text-secondary text-pretty">Anyone with this link or the party code can see, download and delete this party’s photos.</p>
           </Card>
           <Card title="Delete party">
             <div className="flex flex-wrap items-center gap-3 justify-between">
@@ -90,11 +91,11 @@ export function PartyDetails({ party, activity, offline, refresh }: Props) {
         {activity.length > 0 && <ActivityList title="Activity" activity={activity} />}
       </main>
 
-      {dialog === 'edit' && <PartyForm party={party} onClose={closeDialog} onSave={async (settings) => { await editParty(code, settings); await refresh(); closeDialog(); toast('Saved'); }} />}
-      {dialog === 'close' && (
+      <Presence>{dialog === 'edit' && <PartyForm party={party} onClose={closeDialog} onSave={async (settings) => { await editParty(code, settings); await refresh(); closeDialog(); toast('Saved'); }} />}</Presence>
+      <Presence>{dialog === 'close' && (
         <Question title={`Close ${party.name}?`} text="The camera stops for all guests. You can reopen the party at any time." action="Close party" busy={busy} onClose={closeDialog} onYes={() => run(() => setPartyOpen(code, false), 'The party is closed')} />
-      )}
-      {dialog === 'delete' && <DeleteParty party={party} busy={busy} onClose={closeDialog} onDelete={() => run(async () => { await deleteParty(code, party.name); location.hash = ''; }, `${party.name} was deleted`)} />}
+      )}</Presence>
+      <Presence>{dialog === 'delete' && <DeleteParty party={party} busy={busy} onClose={closeDialog} onDelete={() => run(async () => { await deleteParty(code, party.name); location.hash = ''; }, `${party.name} was deleted`)} />}</Presence>
     </>
   );
 }

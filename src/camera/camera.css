@@ -7,7 +7,6 @@
   --accent: #ffd60a; /* focus marks, easy to see on any picture */
   --top: env(safe-area-inset-top, 0px);
   --bottom: env(safe-area-inset-bottom, 0px);
-  --ease-out: cubic-bezier(.23, 1, .32, 1);
 }
 #camera[hidden] { display: none; }
 #camera {
@@ -68,7 +67,17 @@ body:not([data-camera="live"]) :is(#focus, #zoom) { display: none; }
   #controls { width: 290px; }
 }
 
+/* Each second lands and settles, so the count can be felt without reading it. */
+#countdown span { animation: count .45s var(--ease-out); }
+@keyframes count { from { opacity: 0; transform: scale(calc(1 + .35 * var(--motion))); } }
+/* The cameras really do change places; each press adds half a turn. */
+.turn { transition: transform .45s var(--ease-in-out); }
+#shutter:active:not(:disabled)::before { transform: scale(calc(1 - .08 * var(--motion))); transition-duration: .12s; }
+[data-recording] #shutter:active:not(:disabled)::before { transform: scale(calc(.5 - .04 * var(--motion))); }
+#last { transition: transform .15s var(--ease-out); }
+#last:active:not(:disabled) { transform: scale(calc(1 - .04 * var(--motion))); }
+
 @media (prefers-reduced-motion: reduce) {
   #last.pop, #shade.blink, #focus.placed i { animation: none; }
-  #shutter::before { transition: none; }
+  #shutter::before, .turn { transition: none; }
 }

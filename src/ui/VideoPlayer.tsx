@@ -11,10 +11,16 @@ interface VideoPlayerProps {
   src: string; label: string;
   /** In ms. Recordings often don't contain their own length, so the browser can't always tell. */
   duration?: number | null;
+  /** Plays by itself while true, and pauses when it no longer is. */
+  active: boolean;
+  /** A square from its middle, until the video has a picture itself. */
+  thumb: string;
+  /** Width divided by height. */
+  ratio: number;
 }
 
-/** A video with our own controls. Give it `key={src}`: it plays one file. */
-export function VideoPlayer({ src, label, duration }: VideoPlayerProps) {
+/** A video with our own controls. It plays one file: give another one its own key. */
+export function VideoPlayer({ src, label, duration, active: here, thumb, ratio }: VideoPlayerProps) {
   const video = useRef<HTMLVideoElement>(null);
   const toggleButton = useRef<HTMLButtonElement>(null);
   const scrub = useRef<{ resume: boolean } | null>(null);
@@ -35,9 +41,9 @@ export function VideoPlayer({ src, label, duration }: VideoPlayerProps) {
 
   useEffect(() => {
     const element = video.current!;
-    play();
     return () => { element.pause(); element.removeAttribute('src'); element.load(); }; // frees the file
   }, []);
+  useEffect(() => { if (here) play(); else video.current!.pause(); }, [here]);
   // The browser reports the time only four times a second, too coarse for a smooth bar.
   useEffect(() => {
     if (!playing) return;
@@ -79,8 +85,9 @@ export function VideoPlayer({ src, label, duration }: VideoPlayerProps) {
   const icon = { color: 'secondary', variant: 'ghost', size: '2xl', uniform: true } as const;
   return (
     <>
-      <div className="absolute inset-x-0 grid place-items-center" onClick={() => { if (!failed) { toggle(); toggleButton.current?.focus(); } }}
+      <div className="absolute inset-x-0 grid place-items-center [container-type:size]" onClick={() => { if (!failed) { toggle(); toggleButton.current?.focus(); } }}
         style={{ top: 'calc(env(safe-area-inset-top, 0px) + 68px)', bottom: 'calc(env(safe-area-inset-bottom, 0px) + 132px)' }}>
+        <img src={thumb} alt="" className="absolute aspect-square" style={{ width: `calc(min(100cqw, ${100 * ratio}cqh) * ${Math.min(1, 1 / ratio)})` }} />
         <video ref={video} src={src} aria-label={label} className="absolute inset-0 size-full object-contain" playsInline muted={!audible}
           onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => { setPlaying(false); follow(); }}
           onWaiting={() => setWaiting(true)} onPlaying={() => setWaiting(false)} onCanPlay={() => setWaiting(false)}
@@ -88,7 +95,7 @@ export function VideoPlayer({ src, label, duration }: VideoPlayerProps) {
           onError={() => { setFailed(true); setPlaying(false); }} />
         {failed
           ? <p role="alert" className="relative px-5 text-center text-secondary">This video can’t be played here. Try downloading it.</p>
-          : waiting
+          : waiting && here
             ? <span className="relative text-white"><LoadingIndicator size={36} /></span>
             : <span aria-hidden="true" className={`relative grid place-items-center size-18 rounded-full bg-black/55 text-white pointer-events-none transition-[opacity,scale] duration-150 ease-out motion-reduce:transition-none ${active || scrubbing ? 'opacity-0 scale-90' : ''}`}><PlaySm width={40} height={40} /></span>}
       </div>

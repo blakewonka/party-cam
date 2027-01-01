@@ -6,6 +6,7 @@
 @import "../node_modules/@openai/apps-sdk-ui/dist/es/styles/variables-components.css";
 @import "../node_modules/@openai/apps-sdk-ui/dist/es/styles/tailwind-utilities.css";
 @import "../node_modules/@openai/apps-sdk-ui/dist/es/styles/globals.css";
+@import "./motion.css";
 @source "../node_modules/@openai/apps-sdk-ui";
 
 @layer base {

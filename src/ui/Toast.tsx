@@ -15,7 +15,9 @@ export function toast(text: string, action?: Message['action']) {
 
 export function Toaster() {
   const current = message.use();
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null), last = useRef(current);
+  if (current) last.current = current; // still readable while it leaves
+  const shown = last.current;
   // A popover, shown again for each message, so it also appears above open dialogs.
   useEffect(() => {
     const { current: element } = box;
@@ -24,11 +26,11 @@ export function Toaster() {
     if (current) element.showPopover();
   }, [current]);
   return (
-    <div ref={box} popover="manual" role="status" className="fixed z-20 inset-auto left-1/2 -translate-x-1/2 m-0 border-0 p-0 bg-transparent overflow-visible w-max max-w-[calc(100vw-32px)]" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 14px)' }}>
-      {current && (
+    <div ref={box} popover="manual" role="status" className="toast fixed z-20 inset-auto left-1/2 m-0 border-0 p-0 bg-transparent overflow-visible w-max max-w-[calc(100vw-32px)]" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 14px)' }}>
+      {shown && (
         <div className="flex items-center gap-3 rounded-3xl bg-surface-elevated border border-default text-default text-sm shadow-lg px-4 py-3">
-          <span>{current.text}</span>
-          {current.action && <Button color="primary" size="sm" onClick={() => { message.set(null); current.action!.run(); }}>{current.action.label}</Button>}
+          <span>{shown.text}</span>
+          {shown.action && <Button color="primary" size="sm" onClick={() => { message.set(null); shown.action!.run(); }}>{shown.action.label}</Button>}
         </div>
       )}
     </div>

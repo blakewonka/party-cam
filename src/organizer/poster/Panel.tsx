@@ -20,8 +20,11 @@ interface Props {
 const FONT_OPTIONS = (Object.keys(FONTS) as Font[]).map((font) => [font, FONTS[font].name] as const);
 
 export function Panel(props: Props) {
-  const item = props.poster.items.find(({ id }) => id === props.selected);
-  return item ? <ItemSettings key={item.id} {...props} item={item} /> : <PosterSettings {...props} />;
+  const item = props.poster.items.find(({ id }) => id === props.selected), view = item ? 'item' : 'poster';
+  // Going into something and back out moves; from one thing straight to the next happens too often for that.
+  const last = useRef({ view, enter: '' });
+  if (view !== last.current.view) last.current = { view, enter: item ? 'enter-forward' : 'enter-back' };
+  return <div key={view} className={last.current.enter}>{item ? <ItemSettings key={item.id} {...props} item={item} /> : <PosterSettings {...props} />}</div>;
 }
 
 const Section = ({ title, children }: { title: string; children: ReactNode }) => (
@@ -62,7 +65,7 @@ function PosterSettings({ party, others, poster, content, imageUrl, change, sele
       <Section title="Templates">
         <div className="grid grid-cols-3 gap-2.5">
           {TEMPLATES.map(({ id, name, make }) => (
-            <button key={id} type="button" onClick={() => { const to = make(whatFor(party)); change({ ...to, page: poster.page, landscape: poster.landscape }); }} className="grid gap-1 text-xs text-secondary rounded-md">
+            <button key={id} type="button" onClick={() => { const to = make(whatFor(party)); change({ ...to, page: poster.page, landscape: poster.landscape }); }} className="press grid gap-1 text-xs text-secondary rounded-md">
               <PosterView poster={make(whatFor(party))} content={content} imageUrl={imageUrl} className="w-full rounded-md border border-default pointer-events-none" />{name}
             </button>
           ))}

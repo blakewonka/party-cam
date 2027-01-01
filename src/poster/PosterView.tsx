@@ -112,8 +112,8 @@ export function QrMarks({ item, box, link, imageUrl }: { item: Omit<QrItem, 'id'
 }
 
 /** Just the QR code, for the page. Always dark on white, so phones can read it in any theme. */
-export const QrCode = ({ link, className }: { link: string; className?: string }) => (
-  <svg viewBox="0 0 100 100" className={className} role="img" aria-label="QR code for the camera">
+export const QrCode = ({ link, label = 'QR code for the camera', className }: { link: string; label?: string; className?: string }) => (
+  <svg viewBox="0 0 100 100" className={className} role="img" aria-label={label}>
     <QrMarks link={link} box={{ x: 0, y: 0, w: 100, h: 100 }} imageUrl={() => ''}
       item={{ dots: 'round', eyes: 'soft', color: '#000000', eyeColor: '#000000', background: '#ffffff', frame: 'none', frameColor: '#000000', middle: 'camera', accent: '#ffd60a', image: null }} />
   </svg>

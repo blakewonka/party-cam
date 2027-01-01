@@ -18,7 +18,7 @@ export function ColorField({ label, value, onChange }: { label: string; value: s
         <div className="flex flex-1 justify-between">
           {SWATCHES.map((color) => (
             <button key={color} type="button" aria-label={`${label} ${color}`} aria-pressed={color === value} onClick={() => onChange(color)}
-              className="size-7 rounded-full border border-strong aria-pressed:outline-2 aria-pressed:outline-offset-1 aria-pressed:outline-solid aria-pressed:outline-(--color-text)" style={{ background: color }} />
+              className="press size-7 rounded-full border border-strong aria-pressed:outline-2 aria-pressed:outline-offset-1 aria-pressed:outline-solid aria-pressed:outline-(--color-text)" style={{ background: color }} />
           ))}
         </div>
       </div>

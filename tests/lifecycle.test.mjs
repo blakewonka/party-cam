@@ -51,10 +51,7 @@ test('full storage keeps the photo available to download', async (t) => {
 test('without a party code the camera asks for one', async (t) => {
   const page = await open(t, { start: false });
   const { origin } = new URL(page.url());
-  for (const path of ['/', '/camera']) {
-    await page.goto(origin + path);
-    await page.getByLabel('Party code').waitFor();
-  }
+  await page.goto(`${origin}/camera`);
   await page.getByLabel('Party code').fill('aaaaaaaa');
   await btn(page, 'Continue').click();
   await page.getByText('There’s no party with this code').waitFor();

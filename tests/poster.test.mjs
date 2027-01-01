@@ -156,7 +156,7 @@ test('a design can be copied from another party, and the details page prints it'
   await page.getByText('Design copied').waitFor();
   await thing(page, 'Second').waitFor(); // its own name on it
   await page.getByRole('link', { name: 'Back to the party' }).click();
-  await page.getByRole('link', { name: 'Design poster' }).waitFor();
+  await page.getByRole('link', { name: 'Edit poster' }).waitFor();
   assert.equal(await page.locator('#poster svg > rect').first().getAttribute('fill'), '#101022');
 });
 

@@ -1,13 +1,14 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert } from '@openai/apps-sdk-ui/components/Alert';
 import { Button, ButtonLink } from '@openai/apps-sdk-ui/components/Button';
 import { EmptyMessage } from '@openai/apps-sdk-ui/components/EmptyMessage';
 import { CameraPhoto, ChevronLeft, DownloadSimple, Trash } from '@openai/apps-sdk-ui/components/Icon';
 import { formatBytes, formatDuration, isVideoType, type HostItem } from '../shared/media.ts';
 import { ConfirmDialog, confirmDelete } from '../ui/Confirm.tsx';
+import { morph, useListMotion } from '../ui/motion.tsx';
 import { CodeForm, codeInAddress, formatDate } from '../ui/party.tsx';
 import { toast, Toaster } from '../ui/Toast.tsx';
-import { Viewer } from '../ui/Viewer.tsx';
+import { Viewer, viewerPicture } from '../ui/Viewer.tsx';
 import { hostApi, useMedia } from './api.ts';
 
 const isVideo = (item: HostItem) => isVideoType(item.type);
@@ -41,7 +42,9 @@ function PartyDashboard({ code }: { code: string }) {
 const Offline = () => <Alert color="warning" variant="soft" title="Can’t reach the server" description="New photos will appear when the connection is back." />;
 
 function Dashboard({ code, party, items, offline, remove }: ReturnType<typeof useMedia>) {
-  const [viewing, setViewing] = useState<string | null>(null);
+  const [viewing, setViewing] = useState<string | null>(null), grid = useRef<HTMLUListElement>(null);
+  useListMotion(grid, items ?? []);
+  const pictureOf = (id: string | null) => { const item = items?.find((i) => i.id === id); return item && !isVideo(item) ? document.querySelector(`#grid [data-id="${id}"] img`) : null; };
   const fileUrl = (id: string) => `${hostApi(code)}/media/${id}/file`, thumbUrl = (id: string) => `${hostApi(code)}/media/${id}/thumb`;
   const index = items?.findIndex((item) => item.id === viewing) ?? -1;
   const videos = items?.filter(isVideo).length ?? 0, photos = (items?.length ?? 0) - videos;
@@ -70,7 +73,7 @@ function Dashboard({ code, party, items, offline, remove }: ReturnType<typeof us
         </div>
       </header>
       <main className="max-w-6xl mx-auto px-5 py-5">
-        {offline && <div className="mb-5"><Offline /></div>}
+        {offline && <div className="appear mb-5"><Offline /></div>}
         {items?.length === 0 && (
           <div className="mt-[18vh]">
             <EmptyMessage fill="none">
@@ -80,11 +83,11 @@ function Dashboard({ code, party, items, offline, remove }: ReturnType<typeof us
             </EmptyMessage>
           </div>
         )}
-        <ul id="grid" className="grid gap-x-3 gap-y-4 grid-cols-[repeat(auto-fill,minmax(min(150px,42vw),1fr))]">
+        <ul id="grid" ref={grid} className="grid gap-x-3 gap-y-4 grid-cols-[repeat(auto-fill,minmax(min(150px,42vw),1fr))]">
           {items?.map((item) => (
-            <li key={item.id}>
-              <button onClick={() => setViewing(item.id)} aria-label={`${isVideo(item) ? 'Video' : 'Photo'} by ${guestName(item)}, ${taken(item)}`}
-                className="block relative w-full aspect-square rounded-xl overflow-hidden bg-surface-secondary">
+            <li key={item.id} data-id={item.id}>
+              <button onClick={() => morph(() => pictureOf(item.id), viewerPicture, () => setViewing(item.id))} aria-label={`${isVideo(item) ? 'Video' : 'Photo'} by ${guestName(item)}, ${taken(item)}`}
+                className="press zoom-image block relative w-full aspect-square rounded-xl overflow-hidden bg-surface-secondary">
                 <img src={thumbUrl(item.id)} alt="" loading="lazy" className="size-full object-cover" />
                 {isVideo(item) && <span className="absolute left-2 bottom-2 rounded-md bg-black/65 px-1.5 py-0.5 text-xs font-medium tabular-nums text-white">{formatDuration(item.duration ?? 0)}</span>}
               </button>
@@ -97,9 +100,9 @@ function Dashboard({ code, party, items, offline, remove }: ReturnType<typeof us
         </ul>
       </main>
       {index >= 0 && ((item) => (
-        <Viewer src={fileUrl(item.id)} video={isVideo(item)} duration={item.duration} label={`${isVideo(item) ? 'Video' : 'Photo'} by ${guestName(item)}`} onClose={() => setViewing(null)}
-          onPrevious={index > 0 ? () => setViewing(items![index - 1].id) : undefined}
-          onNext={index < items!.length - 1 ? () => setViewing(items![index + 1].id) : undefined}
+        <Viewer index={index} onGo={(to) => setViewing(items![to].id)}
+          slides={items!.map((i) => ({ id: i.id, source: fileUrl(i.id), thumb: thumbUrl(i.id), video: isVideo(i), duration: i.duration, ratio: i.width / i.height, label: `${isVideo(i) ? 'Video' : 'Photo'} by ${guestName(i)}` }))}
+          onClose={() => morph(viewerPicture, () => pictureOf(item.id), () => setViewing(null))}
           title={<><div className="font-medium truncate">{guestName(item)}</div><div className="text-secondary">{taken(item)} · {formatBytes(item.size)}</div></>}
           actions={<>
             <ButtonLink href={`${fileUrl(item.id)}?download`} download color="secondary" variant="soft" size="2xl" className="w-11 !px-0" aria-label={`Download ${noun(item)}`}><DownloadSimple /></ButtonLink>

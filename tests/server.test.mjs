@@ -2,13 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createServer, request } from 'node:http';
+import { request as secureRequest } from 'node:https';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { X509Certificate, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../server/app.ts';
 import { sha256 } from '../server/secrets.ts';
+import { certificate, serveBoth } from '../server/wifi.ts';
 
 const jpeg = (size = 2000) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(size - 4)]);
 const mp4 = (size = 5000) => Buffer.concat([Buffer.from('\0\0\0\x18ftypmp42'), randomBytes(size - 12)]);
@@ -357,4 +359,25 @@ test('poster images belong to one party, are real images and go with it', async 
   assert.equal((await s.manage('DELETE', `/${a.code}`, { name: 'A' })).status, 204);
   assert.deepEqual(readdirSync(join(s.dataDir, 'images')), [copied.background.image]);
   assert.equal((await s.manage('GET', `/${b.code}/images/${copied.background.image}`)).status, 200);
+});
+
+test('on Wi-Fi, one port serves securely and sends http visitors there', async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'wifi-')), server = serveBoth((req, res) => { let size = 0; req.on('data', (d) => { size += d.length; }).on('end', () => res.end(String(size))); }, certificate(dataDir, '127.0.0.1'));
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => { server.close(); rmSync(dataDir, { recursive: true }); });
+  const host = `127.0.0.1:${server.address().port}`;
+  const plain = await fetch(`http://${host}/camera/abcd2345?x=1`, { redirect: 'manual' });
+  assert.deepEqual([plain.status, plain.headers.get('location')], [302, `https://${host}/camera/abcd2345?x=1`]);
+  // What a phone is asked to trust: offered without the warning, limited to this address, its key gone.
+  const given = await fetch(`http://${host}/trust/certificate.crt`), ca = Buffer.from(await given.arrayBuffer());
+  assert.equal(given.headers.get('content-type'), 'application/x-x509-ca-cert');
+  assert.deepEqual(readdirSync(join(dataDir, 'wifi')).sort(), ['ca.pem', 'cert.pem', 'key.pem']);
+  const trusted = new X509Certificate(ca).toString();
+  assert.match(execFileSync('openssl', ['x509', '-noout', '-text'], { input: trusted }).toString(), /Permitted:\s+IP:127\.0\.0\.1/);
+  const body = randomBytes(3_000_000); // arrives in many pieces
+  const answer = await new Promise((ok, no) => {
+    const req = secureRequest(`https://${host}/`, { method: 'PUT', ca: trusted, agent: false }, (res) => { let text = ''; res.on('data', (d) => { text += d; }).on('end', () => ok(text)); });
+    req.on('error', no).end(body);
+  });
+  assert.equal(answer, '3000000');
 });

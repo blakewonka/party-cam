@@ -40,7 +40,13 @@ export type Activity = { at: number; code: string; party: string } & (
   | { kind: EventKind }
 );
 
+/** One of the newest photos or videos, from any party. */
+export interface LatestItem { id: string; code: string; party: string; guest: string; type: string; duration: number | null; receivedAt: number }
+
 export interface Overview {
+  latest: LatestItem[];
+  /** Where phones on the same Wi-Fi find this computer, if it's serving them. */
+  wifi: string | null;
   parties: PartyOverview[]; activity: Activity[];
   usedBytes: number; maxBytes: number; freeBytes: number;
 }

@@ -22,7 +22,7 @@ interface Props {
 }
 
 export function CameraScreen({ party, newest, refs, controller, hidden, openGallery }: Props) {
-  const s = cameraState.use();
+  const s = cameraState.use(), [turns, setTurns] = useState(0);
   const live = s.status === 'live', counting = s.counting !== null;
   const locked = !live || s.recording;
   const control = { color: 'secondary', variant: 'soft', size: '3xl', iconSize: '2xl', uniform: true } as const;
@@ -38,9 +38,9 @@ export function CameraScreen({ party, newest, refs, controller, hidden, openGall
           <div id="shade" key={s.shots} className={s.shots ? 'blink' : ''} />
           {/* Moved by the controller while a finger is down. */}
           <div id="focus" ref={refs.focus} hidden><i /><div><Sun /></div></div>
-          {live && s.zoom && <div id="zoom">{s.zoom}</div>}
-          {s.recording && <div id="clock" role="timer">{s.clock}</div>}
-          <div id="countdown" aria-live="assertive">{s.counting}</div>
+          {live && s.zoom && <div id="zoom" className="appear">{s.zoom}</div>}
+          {s.recording && <div id="clock" role="timer" className="appear">{s.clock}</div>}
+          <div id="countdown" aria-live="assertive">{counting && <span key={s.counting}>{s.counting}</span>}</div>
           {party.state !== 'open' ? <Waiting party={party} openGallery={newest && openGallery} />
             : (s.status === 'idle' || s.status === 'error') && <Notice party={party} problem={s.problem} start={() => controller?.start()} />}
         </div>
@@ -67,8 +67,8 @@ export function CameraScreen({ party, newest, refs, controller, hidden, openGall
               </SegmentedControl>}
             </div>
             <Button id="flip" {...control} className={s.multiple ? '' : 'opacity-60'} disabled={locked}
-              aria-label={`Switch to ${s.facing === 'user' ? 'back' : 'front'} camera`} onClick={controller?.flip}>
-              <FlipCamera />
+              aria-label={`Switch to ${s.facing === 'user' ? 'back' : 'front'} camera`} onClick={() => { if (s.multiple) setTurns(turns + 1); controller?.flip(); }}>
+              <FlipCamera className="turn" style={{ transform: `rotate(${turns * 180}deg)` }} />
             </Button>
           </div>
         </div>
@@ -82,7 +82,7 @@ export function CameraScreen({ party, newest, refs, controller, hidden, openGall
 function Notice({ party, problem, start }: { party: PartyInfo; problem: [string, string] | null; start: () => void }) {
   const [name, setName] = useState(getGuest()?.name ?? '');
   return (
-    <form id="notice" onSubmit={(e) => { e.preventDefault(); agree(name, party.code); start(); }}>
+    <form id="notice" className="enter-up" onSubmit={(e) => { e.preventDefault(); agree(name, party.code); start(); }}>
       <h1 className="heading-lg text-balance">{problem ? problem[0] : party.name}</h1>
       {!problem && party.welcome && <p className="max-w-[36ch] text-pretty whitespace-pre-line">{party.welcome}</p>}
       <p className="text-secondary max-w-[32ch] text-pretty">
@@ -102,7 +102,7 @@ function Notice({ party, problem, start }: { party: PartyInfo; problem: [string,
 /** Before the party starts and after it ends. */
 function Waiting({ party, openGallery }: { party: PartyInfo; openGallery?: () => void }) {
   return (
-    <div id="notice" role="status">
+    <div id="notice" role="status" className="enter-up">
       <h1 className="heading-lg text-balance">{party.name}</h1>
       <p className="text-secondary max-w-[32ch] text-pretty">
         {party.state === 'upcoming' ? 'The party hasn’t started yet. The camera opens here as soon as it does.' : 'The party is over. Thanks for taking photos!'}

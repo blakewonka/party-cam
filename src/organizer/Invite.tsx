@@ -37,10 +37,7 @@ export function GuestInvite({ party }: { party: PartyInfo }) {
         <CopyRow label="Party code" text={party.code} what="Party code" />
         <CopyRow label="Guest link" text={link} what="Guest link" />
         {onlyHere && <p className="text-xs text-secondary">This link only works on this computer until Party Cam is online.</p>}
-        <div className="flex flex-wrap gap-2">
-          <ButtonLink href={`#${party.code}/poster`} color="secondary" variant="soft" size="xl">Design poster</ButtonLink>
-          <Button color="secondary" variant="soft" size="xl" onClick={() => print()}>Print poster</Button>
-        </div>
+        <ButtonLink href={`#${party.code}/poster`} color="secondary" variant="soft" size="xl" className="justify-self-start">Edit poster</ButtonLink>
       </div>
       <PrintedPoster poster={poster} content={contentFor(party)} imageUrl={imageUrlFor(party.code)} />
     </div>
