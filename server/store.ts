@@ -9,7 +9,7 @@ import { newCode } from './secrets.ts';
 
 export interface StoredItem extends HostItem { crc: number }
 export interface Party extends PartySettings {
-  code: string; passwordHash: string; first: boolean; createdAt: number; state: PartyState; closedAt: number | null;
+  code: string; first: boolean; createdAt: number; state: PartyState; closedAt: number | null;
 }
 type PartyRow = Omit<Party, 'state' | 'allowVideo' | 'first'> & { status: PartyState; allowVideo: number; first: number };
 type MediaRow = { id: string; party: string; owner: string; deleted: number };
@@ -30,8 +30,7 @@ export class Store {
   /** Changes whenever a list does, so a dashboard can ask "anything new?". */
   revision = Date.now();
 
-  /** `firstPasswordHash` protects the party that takes over photos from before there were several. */
-  constructor(dataDir: string, firstPasswordHash: string | null = null) {
+  constructor(dataDir: string) {
     this.#media = join(dataDir, 'media');
     this.#incoming = join(dataDir, 'incoming');
     mkdirSync(this.#media, { recursive: true });
@@ -41,40 +40,18 @@ export class Store {
     this.#db = new DatabaseSync(path);
     this.#db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON');
     const { user_version: version } = this.#db.prepare('PRAGMA user_version').get() as { user_version: number };
-    if (version < 1) this.#createParties(existed ? join(dataDir, `before-parties-${Date.now()}.db`) : null, firstPasswordHash);
+    if (version < 2) this.#upgrade(version, existed ? join(dataDir, `before-upgrade-${Date.now()}.db`) : null);
   }
 
-  /** Everything from before belongs to a first party. All of it happens, or nothing. */
-  #createParties(backup: string | null, passwordHash: string | null) {
-    const old = this.#db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'media'").get();
-    if (old && backup) this.#db.prepare('VACUUM INTO ?').run(backup);
+  /** Brings an older list up to date, keeping a copy of it. All of it happens, or nothing. */
+  #upgrade(version: number, backup: string | null) {
+    const old = version === 0 && !!this.#db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'media'").get();
+    if (backup && (old || version > 0)) this.#db.prepare('VACUUM INTO ?').run(backup);
     this.#db.exec('BEGIN IMMEDIATE');
     try {
-      if (old) this.#db.exec('ALTER TABLE media RENAME TO old_media; DROP TABLE IF EXISTS sessions');
-      this.#db.exec(`
-        CREATE TABLE parties (
-          code TEXT PRIMARY KEY, name TEXT NOT NULL, date TEXT NOT NULL, welcome TEXT NOT NULL, status TEXT NOT NULL, allowVideo INTEGER NOT NULL,
-          maxBytes INTEGER NOT NULL, endsAt INTEGER, closedAt INTEGER, passwordHash TEXT NOT NULL, first INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL
-        );
-        CREATE TABLE media (
-          id TEXT PRIMARY KEY, party TEXT NOT NULL REFERENCES parties(code) ON DELETE CASCADE, owner TEXT NOT NULL, guest TEXT NOT NULL DEFAULT '',
-          createdAt INTEGER NOT NULL DEFAULT 0, receivedAt INTEGER NOT NULL DEFAULT 0, facing TEXT, type TEXT NOT NULL DEFAULT 'image/jpeg',
-          width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0, duration INTEGER, size INTEGER NOT NULL DEFAULT 0,
-          crc INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE INDEX media_party ON media (party, deleted, createdAt);
-        CREATE TABLE sessions (hash TEXT PRIMARY KEY, scope TEXT NOT NULL, expires INTEGER NOT NULL);
-        CREATE TABLE events (at INTEGER NOT NULL, code TEXT NOT NULL, party TEXT NOT NULL, kind TEXT NOT NULL);
-      `);
-      if (old && passwordHash) {
-        const used = (this.#db.prepare('SELECT COALESCE(SUM(size), 0) AS n FROM old_media WHERE deleted = 0').get() as { n: number }).n;
-        const { code } = this.addParty({ name: 'My party', date: '', welcome: '', allowVideo: true, maxBytes: Math.max(5e9, used * 2), endsAt: null }, passwordHash, true, true);
-        this.#db.prepare(`INSERT INTO media SELECT id, ?, owner, guest, createdAt, receivedAt, facing, type, width, height, duration, size, crc, deleted FROM old_media`).run(code);
-      } else if (old && this.#db.prepare('SELECT 1 FROM old_media').get()) {
-        throw new Error('There are photos from before parties, but no host password to protect them with');
-      }
-      if (old) this.#db.exec('DROP TABLE old_media');
-      this.#db.exec('PRAGMA user_version = 1; COMMIT');
+      if (version === 1) this.#db.exec('ALTER TABLE parties DROP COLUMN passwordHash; DROP TABLE sessions; DELETE FROM events WHERE kind = \'password\''); // from when there were logins
+      else this.#createParties(old);
+      this.#db.exec('PRAGMA user_version = 2; COMMIT');
     } catch (error) {
       this.#db.exec('ROLLBACK');
       this.#db.close();
@@ -82,15 +59,39 @@ export class Store {
     }
   }
 
+  /** Photos from before there were parties belong to a first one. */
+  #createParties(old: boolean) {
+    if (old) this.#db.exec('ALTER TABLE media RENAME TO old_media; DROP TABLE IF EXISTS sessions');
+    this.#db.exec(`
+      CREATE TABLE parties (
+        code TEXT PRIMARY KEY, name TEXT NOT NULL, date TEXT NOT NULL, welcome TEXT NOT NULL, status TEXT NOT NULL, allowVideo INTEGER NOT NULL,
+        maxBytes INTEGER NOT NULL, endsAt INTEGER, closedAt INTEGER, first INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL
+      );
+      CREATE TABLE media (
+        id TEXT PRIMARY KEY, party TEXT NOT NULL REFERENCES parties(code) ON DELETE CASCADE, owner TEXT NOT NULL, guest TEXT NOT NULL DEFAULT '',
+        createdAt INTEGER NOT NULL DEFAULT 0, receivedAt INTEGER NOT NULL DEFAULT 0, facing TEXT, type TEXT NOT NULL DEFAULT 'image/jpeg',
+        width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0, duration INTEGER, size INTEGER NOT NULL DEFAULT 0,
+        crc INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX media_party ON media (party, deleted, createdAt);
+      CREATE TABLE events (at INTEGER NOT NULL, code TEXT NOT NULL, party TEXT NOT NULL, kind TEXT NOT NULL);
+    `);
+    if (!old) return;
+    const used = (this.#db.prepare('SELECT COALESCE(SUM(size), 0) AS n FROM old_media WHERE deleted = 0').get() as { n: number }).n;
+    const { code } = this.addParty({ name: 'My party', date: '', welcome: '', allowVideo: true, maxBytes: Math.max(5e9, used * 2), endsAt: null }, true, true);
+    this.#db.prepare('INSERT INTO media SELECT id, ?, owner, guest, createdAt, receivedAt, facing, type, width, height, duration, size, crc, deleted FROM old_media').run(code);
+    this.#db.exec('DROP TABLE old_media');
+  }
+
   close() { this.#db.close(); }
 
   /* ---------- Parties ---------- */
 
-  addParty(settings: PartySettings, passwordHash: string, open: boolean, first = false) {
+  addParty(settings: PartySettings, open: boolean, first = false) {
     const code = newCode(), now = Date.now();
-    this.#db.prepare(`INSERT INTO parties (code, name, date, welcome, status, allowVideo, maxBytes, endsAt, closedAt, passwordHash, first, createdAt)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`).run(code, settings.name, settings.date, settings.welcome, open ? 'open' : 'upcoming',
-      Number(settings.allowVideo), settings.maxBytes, settings.endsAt, passwordHash, Number(first), now);
+    this.#db.prepare(`INSERT INTO parties (code, name, date, welcome, status, allowVideo, maxBytes, endsAt, closedAt, first, createdAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).run(code, settings.name, settings.date, settings.welcome, open ? 'open' : 'upcoming',
+      Number(settings.allowVideo), settings.maxBytes, settings.endsAt, Number(first), now);
     this.#log(code, settings.name, 'created');
     return this.party(code)!;
   }
@@ -113,16 +114,8 @@ export class Store {
     this.#log(party.code, party.name, open ? 'opened' : 'closed');
   }
 
-  /** Also logs out everyone who used the old password. */
-  setPassword(party: Party, passwordHash: string) {
-    this.#db.prepare('UPDATE parties SET passwordHash = ? WHERE code = ?').run(passwordHash, party.code);
-    this.#db.prepare('DELETE FROM sessions WHERE scope = ?').run(party.code);
-    this.#log(party.code, party.name, 'password');
-  }
-
   async removeParty({ code, name }: Party) {
     const ids = this.#db.prepare('SELECT id FROM media WHERE party = ?').all(code) as { id: string }[];
-    this.#db.prepare('DELETE FROM sessions WHERE scope = ?').run(code);
     this.#db.prepare('DELETE FROM parties WHERE code = ?').run(code);
     this.#log(code, name, 'deleted');
     for (const { id } of ids) await this.#removeFiles(id);
@@ -133,10 +126,7 @@ export class Store {
       SELECT p.*, COUNT(m.id) AS items, COALESCE(SUM(m.type LIKE 'video/%'), 0) AS videos, COUNT(DISTINCT m.owner) AS guests,
         COALESCE(SUM(m.size), 0) AS bytes, MAX(m.receivedAt) AS lastAt
       FROM parties p LEFT JOIN media m ON m.party = p.code AND m.deleted = 0 GROUP BY p.code ORDER BY p.createdAt DESC`).all() as unknown as (PartyRow & { items: number; videos: number; guests: number; bytes: number; lastAt: number | null })[];
-    return rows.map(({ items, videos, guests, bytes, lastAt, ...row }) => {
-      const { passwordHash: _secret, ...party } = toParty(row);
-      return { ...party, photos: items - videos, videos, guests, bytes, lastAt };
-    });
+    return rows.map(({ items, videos, guests, bytes, lastAt, ...row }) => ({ ...toParty(row), photos: items - videos, videos, guests, bytes, lastAt }));
   }
 
   /** What happened lately, newest first. */
@@ -197,13 +187,4 @@ export class Store {
     const names = [...Object.keys(EXTENSIONS).map((type) => this.filePath({ id, type: type as MediaType })), this.thumbPath(id)];
     await Promise.all(names.map((name) => rm(name, { force: true })));
   }
-
-  /* ---------- Logins: scope is a party's code, or 'organizer' ---------- */
-
-  addSession(hash: string, scope: string, expires: number) {
-    this.#db.prepare('DELETE FROM sessions WHERE expires < ?').run(Date.now());
-    this.#db.prepare('INSERT INTO sessions (hash, scope, expires) VALUES (?, ?, ?)').run(hash, scope, expires);
-  }
-  hasSession(hash: string, scope: string) { return !!this.#db.prepare('SELECT 1 FROM sessions WHERE hash = ? AND scope = ? AND expires > ?').get(hash, scope, Date.now()); }
-  removeSession(hash: string) { this.#db.prepare('DELETE FROM sessions WHERE hash = ?').run(hash); }
 }

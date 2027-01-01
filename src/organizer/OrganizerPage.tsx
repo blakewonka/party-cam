@@ -3,15 +3,14 @@ import { Alert } from '@openai/apps-sdk-ui/components/Alert';
 import { Badge } from '@openai/apps-sdk-ui/components/Badge';
 import { Button } from '@openai/apps-sdk-ui/components/Button';
 import { EmptyMessage } from '@openai/apps-sdk-ui/components/EmptyMessage';
-import { ChevronRight, Logout, Members, Plus } from '@openai/apps-sdk-ui/components/Icon';
+import { ChevronRight, Members, Plus } from '@openai/apps-sdk-ui/components/Icon';
 import { formatBytes } from '../shared/media.ts';
 import type { Activity, Overview, PartyOverview, PartyState } from '../shared/party.ts';
 import { ConfirmDialog } from '../ui/Confirm.tsx';
-import { Login } from '../ui/Login.tsx';
 import { Modal } from '../ui/Modal.tsx';
 import { formatDate } from '../ui/party.tsx';
 import { Toaster } from '../ui/Toast.tsx';
-import { createParty, logout, useOverview } from './api.ts';
+import { createParty, useOverview } from './api.ts';
 import { CopyRow, GuestInvite, hostLink } from './Invite.tsx';
 import { PartyDetails } from './PartyDetails.tsx';
 import { PartyForm } from './PartyForm.tsx';
@@ -37,16 +36,15 @@ const onHash = (listener: () => void) => { addEventListener('hashchange', listen
 const useSelected = () => useSyncExternalStore(onHash, () => location.hash.slice(1));
 
 export function OrganizerPage() {
-  const { access, overview, offline, refresh } = useOverview();
+  const { overview, offline, refresh } = useOverview();
   const selected = useSelected();
   const party = overview?.parties.find(({ code }) => code === selected);
   return (
     <div className="min-h-dvh bg-surface text-default">
-      {access === 'out' && <Login title="Organizer" text="Log in to manage all parties." path="/api/organizer/login" onDone={refresh} />}
       {overview && (party
         ? <PartyDetails key={party.code} party={party} activity={overview.activity.filter(({ code }) => code === party.code)} offline={offline} refresh={refresh} />
         : <Parties overview={overview} offline={offline} refresh={refresh} />)}
-      {access === 'checking' && offline && <div className="p-5 max-w-lg mx-auto"><Offline /></div>}
+      {!overview && offline && <div className="p-5 max-w-lg mx-auto"><Offline /></div>}
       <ConfirmDialog />
       <Toaster />
     </div>
@@ -57,10 +55,10 @@ export const Offline = () => <Alert color="warning" variant="soft" title="Can’
 
 function Parties({ overview, offline, refresh }: { overview: Overview; offline: boolean; refresh: () => Promise<void> }) {
   const [creating, setCreating] = useState(false);
-  const [created, setCreated] = useState<{ code: string; password: string } | null>(null);
+  const [created, setCreated] = useState<string | null>(null);
   const { parties, activity } = overview;
   const open = parties.filter(({ state }) => state === 'open').length;
-  const newParty = created && parties.find(({ code }) => code === created.code);
+  const newParty = created && parties.find(({ code }) => code === created);
   return (
     <>
       <header className="sticky top-0 z-1 bg-surface border-b border-subtle">
@@ -70,7 +68,6 @@ function Parties({ overview, offline, refresh }: { overview: Overview; offline: 
             <p id="summary" className="text-sm text-secondary">{count(parties.length, 'party', 'parties')} · {open} open · {formatBytes(overview.usedBytes)} of {formatBytes(overview.maxBytes)} used</p>
           </div>
           <Button color="primary" size="2xl" onClick={() => setCreating(true)}><Plus />New party</Button>
-          <Button color="secondary" variant="soft" size="2xl" onClick={async () => { await logout(); refresh(); }}><Logout />Log out</Button>
         </div>
       </header>
       <main className="max-w-6xl mx-auto px-5 py-5 grid gap-x-8 gap-y-6 lg:grid-cols-[1fr_320px] items-start">
@@ -94,27 +91,20 @@ function Parties({ overview, offline, refresh }: { overview: Overview; offline: 
         const result = await createParty(settings, now);
         await refresh();
         setCreating(false);
-        setCreated(result);
+        setCreated(result.code);
       }} />}
       {created && newParty && (
         <Modal title={`${newParty.name} is ready`}>
           <div className="grid gap-5">
             <GuestInvite party={newParty} />
-            <CopyRow label="Host link" text={hostLink(created.code)} what="Host link" />
-            <HostPassword password={created.password} />
-            <Button color="primary" size="2xl" block onClick={() => { location.hash = created.code; setCreated(null); }}>Done</Button>
+            <CopyRow label="Host link" text={hostLink(created)} what="Host link" />
+            <Button color="primary" size="2xl" block onClick={() => { location.hash = created; setCreated(null); }}>Done</Button>
           </div>
         </Modal>
       )}
     </>
   );
 }
-
-export const HostPassword = ({ password }: { password: string }) => (
-  <CopyRow label="Host password" text={password} what="Host password">
-    <p className="text-sm text-secondary mt-1.5">Copy it now. It’s only shown once, but you can always make a new one.</p>
-  </CopyRow>
-);
 
 function Warnings({ overview: { parties, usedBytes, maxBytes, freeBytes } }: { overview: Overview }) {
   const full = parties.filter((p) => p.state === 'open' && p.bytes > p.maxBytes * 0.9);
@@ -134,7 +124,7 @@ const PartyRow = ({ party }: { party: PartyOverview }) => (
         <div className="flex items-start gap-3 justify-between">
           <div className="min-w-0">
             <h2 className="font-semibold break-words">{party.name}</h2>
-            <p className="text-sm text-secondary">{[formatDate(party.date), party.lastAt ? `Last photo: ${ago(party.lastAt)}` : 'No photos yet'].filter(Boolean).join(' · ')}</p>
+            <p className="text-sm text-secondary">{[`Code ${party.code}`, formatDate(party.date), party.lastAt ? `Last photo: ${ago(party.lastAt)}` : 'No photos yet'].filter(Boolean).join(' · ')}</p>
           </div>
           <StateBadge state={party.state} />
         </div>
@@ -163,7 +153,6 @@ function describe(e: Activity) {
     case 'opened': return 'Party opened';
     case 'closed': return 'Party closed';
     case 'edited': return 'Details changed';
-    case 'password': return 'New host password';
     case 'deleted': return 'Party deleted';
   }
 }

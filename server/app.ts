@@ -1,4 +1,5 @@
-// The API. Guests can send and take back their own photos, hosts see their own party, the organizer runs them all.
+// The API. There are no logins: whoever has a party's code can see and delete its photos, and
+// whoever can open /organizer can manage every party. Guests' phones prove which photos are theirs with a key.
 import { randomBytes } from 'node:crypto';
 import { open, rm, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -9,23 +10,19 @@ import { crc32 } from 'node:zlib';
 import { EXTENSIONS, MAX_NAME_LENGTH, MAX_THUMB_BYTES, isVideoType, maxBytes, mediaName, type HostItem, type MediaType, type UploadInfo } from '../src/shared/media.ts';
 import { CODE_PATTERN, GRACE_MS, MAX_PARTY_NAME, MAX_WELCOME, MIN_PARTY_BYTES, type Overview, type PartyInfo, type PartySettings } from '../src/shared/party.ts';
 import { Body, HttpError, done, json, limiter, readJson, sendFile } from './http.ts';
-import { checkPassword, hashPassword, newPassword, newToken, sha256 } from './secrets.ts';
+import { sha256 } from './secrets.ts';
 import { Store, type Party } from './store.ts';
 import { zip, zipSize, type ZipEntry } from './zip.ts';
 
 export interface AppOptions {
   dataDir: string;
-  organizerPassword: string;
-  /** Protects the first party, if there are photos from before there were several. */
-  firstHostPassword?: string;
   /** The built pages; leave out when something else serves them. */
   distDir?: string;
   maxStorageBytes?: number;
-  /** Only behind a proxy that sets X-Forwarded-For and -Proto itself. */
+  /** Only behind a proxy that sets X-Forwarded-For itself. */
   trustProxy?: boolean;
 }
 
-const SESSION_MS = 7 * 24 * 3600e3;
 const MAX_INFO_BYTES = 4096;
 const KEEP_FREE_BYTES = 500e6;
 const TYPES: Record<string, string> = {
@@ -77,48 +74,14 @@ export function pageFor(path: string) {
   return page && CODE_PATTERN.test(code) ? page : path;
 }
 
-export async function createApp({ dataDir, organizerPassword, firstHostPassword, distDir, maxStorageBytes = 20e9, trustProxy = false }: AppOptions) {
-  if (!organizerPassword) throw new Error('An organizer password is required');
-  const store = new Store(dataDir, firstHostPassword ? await hashPassword(firstHostPassword) : null);
-  const organizerHash = await hashPassword(organizerPassword);
-  const noHash = await hashPassword(newToken()); // compared for unknown parties, so they take as long
-  const logins = limiter(10, 15 * 60e3);
+export function createApp({ dataDir, distDir, maxStorageBytes = 20e9, trustProxy = false }: AppOptions) {
+  const store = new Store(dataDir);
   const uploads = limiter(1500, 10 * 60e3); // generous: a whole party can share one address
 
   const address = (req: IncomingMessage) => {
     const forwarded = trustProxy ? String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1)?.trim() : '';
     return forwarded || req.socket.remoteAddress || '';
   };
-  const secure = (req: IncomingMessage) => (trustProxy && req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '');
-
-  /** Scope is a party's code, or 'organizer'. Each has its own cookie. */
-  const sessionHash = (req: IncomingMessage, scope: string) => {
-    const token = new RegExp(`(?:^|;\\s*)${scope === 'organizer' ? scope : `host_${scope}`}=([0-9a-f]{64})(?:;|$)`).exec(req.headers.cookie ?? '')?.[1];
-    return token && sha256(token);
-  };
-  const isLoggedIn = (req: IncomingMessage, scope: string) => { const hash = sessionHash(req, scope); return !!hash && store.hasSession(hash, scope); };
-  const cookie = (req: IncomingMessage, scope: string, value: string, seconds: number) =>
-    `${scope === 'organizer' ? scope : `host_${scope}`}=${value}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${seconds}${secure(req)}`;
-
-  async function login(req: IncomingMessage, res: ServerResponse, scope: string, passwordHash: string) {
-    const key = `${address(req)} ${scope}`;
-    if (logins.blocked(key)) throw new HttpError(429, 'Too many tries. Wait 15 minutes and try again.');
-    logins.hit(key); // counted first, so many at once don't slip through
-    const { password } = await readJson(req);
-    if (typeof password !== 'string' || password.length > 200 || !(await checkPassword(password, passwordHash))) throw new HttpError(403, 'That password isn’t right.');
-    logins.clear(key);
-    const token = newToken();
-    store.addSession(sha256(token), scope, Date.now() + SESSION_MS);
-    res.setHeader('set-cookie', cookie(req, scope, token, SESSION_MS / 1000));
-    done(res);
-  }
-  function logout(req: IncomingMessage, res: ServerResponse, scope: string) {
-    const hash = sessionHash(req, scope);
-    if (hash) store.removeSession(hash);
-    res.setHeader('set-cookie', cookie(req, scope, '', 0));
-    done(res);
-  }
-
   const owner = (req: IncomingMessage) => {
     const token = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization ?? '')?.[1];
     return token && sha256(token);
@@ -195,7 +158,6 @@ export async function createApp({ dataDir, organizerPassword, firstHostPassword,
 
     const guest = /^\/party\/([^/]+)(?:\/media\/([0-9a-f]{32}))?$/.exec(path);
     if (guest) {
-      if (!CODE_PATTERN.test(guest[1])) throw new HttpError(410, 'There’s no party with this code.');
       const party = partyFor(guest[1]), id = guest[2];
       if (!id && method === 'GET') return json(res, 200, publicInfo(party));
       if (id && method === 'PUT') return receive(req, res, party, id);
@@ -216,25 +178,19 @@ export async function createApp({ dataDir, organizerPassword, firstHostPassword,
     }
 
     const host = /^\/host\/([^/]+)(\/.*)$/.exec(path);
-    if (host) return hostApi(req, res, url, CODE_PATTERN.test(host[1]) ? host[1] : '', `${method} ${host[2]}`);
+    if (host) return hostApi(req, res, url, partyFor(host[1]), `${method} ${host[2]}`);
     if (path.startsWith('/organizer/')) return organizerApi(req, res, `${method} ${path.slice('/organizer'.length)}`);
     throw new HttpError(404, 'Not found');
   }
 
   /* ---------- One party, for its host ---------- */
 
-  async function hostApi(req: IncomingMessage, res: ServerResponse, url: URL, code: string, route: string) {
-    const party = code ? store.party(code) : undefined;
-    // An unknown party answers like a wrong password.
-    if (route === 'POST /login') return login(req, res, code, party?.passwordHash ?? noHash);
-    if (route === 'POST /logout') return logout(req, res, code);
-    const organizer = isLoggedIn(req, 'organizer');
-    if (!party || !(organizer || isLoggedIn(req, code))) throw new HttpError(401, 'Log in first');
-
+  async function hostApi(req: IncomingMessage, res: ServerResponse, url: URL, party: Party, route: string) {
+    const { code } = party;
     if (route === 'GET /media') {
       if (url.searchParams.get('since') === String(store.revision)) return done(res);
       const items: HostItem[] = store.list(code).map(({ crc: _crc, ...item }) => item);
-      return json(res, 200, { revision: store.revision, party: publicInfo(party), organizer, items });
+      return json(res, 200, { revision: store.revision, party: publicInfo(party), items });
     }
     if (route === 'GET /download') {
       const entries: ZipEntry[] = store.list(code).reverse().map((item) => ({
@@ -262,30 +218,20 @@ export async function createApp({ dataDir, organizerPassword, firstHostPassword,
   /* ---------- All parties, for the organizer ---------- */
 
   async function organizerApi(req: IncomingMessage, res: ServerResponse, route: string) {
-    if (route === 'POST /login') return login(req, res, 'organizer', organizerHash);
-    if (route === 'POST /logout') return logout(req, res, 'organizer');
-    if (!isLoggedIn(req, 'organizer')) throw new HttpError(401, 'Log in first');
-
     if (route === 'GET /parties') {
       const overview: Overview = { parties: store.parties(), activity: store.activity(), usedBytes: store.usedBytes(), maxBytes: maxStorageBytes, freeBytes: store.freeBytes() };
       return json(res, 200, overview);
     }
     if (route === 'POST /parties') {
-      const given = await readJson(req), settings = checkSettings(given, maxStorageBytes), password = newPassword();
-      const { code } = store.addParty(settings, await hashPassword(password), given.open === true);
-      return json(res, 201, { code, password }); // the only time it's readable
+      const given = await readJson(req), settings = checkSettings(given, maxStorageBytes);
+      return json(res, 201, { code: store.addParty(settings, given.open === true).code });
     }
-    const one = /^(\w+) \/parties\/([^/]+)(\/open|\/close|\/password)?$/.exec(route);
+    const one = /^(\w+) \/parties\/([^/]+)(\/open|\/close)?$/.exec(route);
     const party = one && store.party(one[2]);
     if (!party) throw new HttpError(404, 'This party doesn’t exist anymore.');
     const action = `${one[1]} ${one[3] ?? ''}`.trim();
     if (action === 'PUT') { store.editParty(party.code, checkSettings(await readJson(req), maxStorageBytes)); return done(res); }
     if (action === 'POST /open' || action === 'POST /close') { store.setOpen(party, action === 'POST /open'); return done(res); }
-    if (action === 'POST /password') {
-      const password = newPassword();
-      store.setPassword(party, await hashPassword(password));
-      return json(res, 200, { password });
-    }
     if (action === 'DELETE') {
       if ((await readJson(req)).name !== party.name) throw new HttpError(400, 'The name doesn’t match.');
       await store.removeParty(party);

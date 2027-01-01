@@ -86,7 +86,7 @@ function Notice({ party, problem, start }: { party: PartyInfo; problem: [string,
       <h1 className="heading-lg text-balance">{problem ? problem[0] : party.name}</h1>
       {!problem && party.welcome && <p className="max-w-[36ch] text-pretty whitespace-pre-line">{party.welcome}</p>}
       <p className="text-secondary max-w-[32ch] text-pretty">
-        {problem ? problem[1] : `Take photos${party.allowVideo ? ' and videos' : ''} for the party. The host and the organizer will see everything you take here.`}
+        {problem ? problem[1] : `Take photos${party.allowVideo ? ' and videos' : ''} for the party. Everyone with the party code can see what you take here.`}
       </p>
       {!problem && (
         <div className="w-full max-w-65">

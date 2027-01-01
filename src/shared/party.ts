@@ -34,7 +34,7 @@ export interface PartyOverview extends PartyInfo, PartySettings {
   lastAt: number | null;
 }
 
-export type EventKind = 'created' | 'opened' | 'closed' | 'edited' | 'password' | 'deleted';
+export type EventKind = 'created' | 'opened' | 'closed' | 'edited' | 'deleted';
 export type Activity = { at: number; code: string; party: string } & (
   | { kind: 'shared'; guest: string; photos: number; videos: number }
   | { kind: EventKind }

@@ -5,13 +5,13 @@ A party camera that runs in the browser. Every party has its own code, and every
 | Who | Address | What they do |
 |---|---|---|
 | Guest | `/camera/<code>` | Takes photos and videos |
-| Host | `/host-dashboard/<code>` | Sees everything from their party, with its password |
+| Host | `/host-dashboard/<code>` | Sees everything from their party |
 | Organizer | `/organizer` | Creates, edits, opens, closes and watches all parties |
 
 - **Camera:** front and back cameras, flash, timer, pinch to zoom, tap and slide up or down for brightness, automatic color, and a gallery on the phone.
-- **Sharing:** everything a guest takes is kept on their phone and sent to the host in the background, also after being offline. Guests are told this, and that the organizer can see it too, before they start. Deleting a photo takes it back from the host too.
-- **Organizer:** counts, storage and activity for every party, guest links with a QR code to print, new host passwords. Guests can only take photos while a party is open; ones taken in time still arrive for 24 hours after it closes.
-- **Host dashboard:** password-protected, updates by itself, with who took what, full-screen viewing, download and delete.
+- **Sharing:** everything a guest takes is kept on their phone and sent to the host in the background, also after being offline. Guests are told this before they start. Deleting a photo takes it back from the host too.
+- **Organizer:** counts, storage and activity for every party, guest links with a QR code to print, and controls. Guests can only take photos while a party is open; ones taken in time still arrive for 24 hours after it closes.
+- **Host dashboard:** updates by itself, with who took what, full-screen viewing, download and delete.
 
 ## Run
 
@@ -22,13 +22,15 @@ npm install
 npm start     # http://localhost:8080/organizer
 ```
 
-The first start makes up an organizer password and saves it in `data/organizer-password.txt`. To choose your own, copy `.env.example` to `.env`. Photos are kept in `data/`, which is not part of the repository.
+Settings are in `.env.example`; copy it to `.env` to change them. Photos are kept in `data/`, which is not part of the repository.
 
-Photos from before there were several parties move into a first one, "My party", which keeps the old host password. The old list is kept as `data/before-parties-*.db`.
+Photos from before there were several parties move into a first one, "My party". When the list changes format, the old one is kept as `data/before-upgrade-*.db`.
 
 `npm run dev` does the same with instant updates while editing.
 
 Browsers only allow camera access over HTTPS or on `localhost`, so phones need an HTTPS address. To host it, run `npm start` on a server with a permanent disk, behind something that provides HTTPS, and set `HOST=0.0.0.0` and `TRUST_PROXY=1`.
+
+**There are no passwords.** Anyone who can open `/organizer` can see, change and delete every party and its photos, and anyone with a party's code can see, download and delete that party's photos. On the internet that means everyone who finds the address, so put your own protection in front of `/organizer` and `/api/organizer` before hosting it.
 
 ## Code
 

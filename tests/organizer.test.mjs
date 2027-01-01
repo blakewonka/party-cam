@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
+import jsqr from 'jsqr';
 import { open, openHost, openOrganizer, btn, manage, mode, newParty, shoot } from './helpers.mjs';
 
+const jsQR = jsqr.default ?? jsqr; // the package predates modules
 const dialog = (page) => page.getByRole('dialog');
 
-test('the organizer creates a party, and its link, QR code and host password work', async (t) => {
+test('the organizer creates a party, and its links work', async (t) => {
   const page = await openOrganizer(t, { permissions: ['clipboard-read', 'clipboard-write'] });
   await btn(page, 'New party').click();
   await page.getByLabel('Name').fill('Anna’s birthday');
@@ -16,33 +17,45 @@ test('the organizer creates a party, and its link, QR code and host password wor
   await page.getByText('Guest link copied').waitFor(); // above the dialog
   const link = await page.evaluate(() => navigator.clipboard.readText());
   const code = link.split('/').at(-1);
-  await btn(page, 'Copy host password').click();
-  const password = await page.evaluate(() => navigator.clipboard.readText());
+  await btn(page, 'Copy party code').click();
+  await page.getByText('Party code copied').waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), code);
   await btn(page, 'Done').click();
   await page.getByRole('heading', { name: 'Anna’s birthday', level: 1 }).waitFor();
 
   const guest = await open(t, { at: { code }, start: false });
   await guest.getByText('So glad you came!').waitFor();
-  const host = await openHost(t, { at: { code, password } });
+  const host = await openHost(t, { at: { code } });
   await host.getByText('No photos yet').waitFor();
 });
 
-test('the QR code contains the guest link', async (t) => {
-  const party = await newParty({ name: 'QR' }), page = await openOrganizer(t);
+test('the QR code scans as the guest link, on the page and on the printed poster', async (t) => {
+  const party = await newParty({ name: 'QR' }), page = await openOrganizer(t, { deviceScaleFactor: 2 });
   await page.locator(`a[href="#${party.code}"]`).click();
-  // Draw it the way the page does and compare, since there is no reader here.
-  const path = await page.getByRole('img', { name: 'QR code for the camera' }).first().locator('path').nth(1).getAttribute('d');
-  const qr = createRequire(import.meta.url)('qrcode-generator')(0, 'M');
-  qr.addData(`${new URL(page.url()).origin}/camera/${party.code}`);
-  qr.make();
-  const size = qr.getModuleCount(), dark = new Set([...path.matchAll(/M(\d+) (\d+)/g)].map(([, x, y]) => `${x - 4},${y - 4}`));
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) assert.equal(dark.has(`${x},${y}`), qr.isDark(y, x), `${x},${y}`);
+  const link = `${new URL(page.url()).origin}/camera/${party.code}`;
+  const scan = async (locator) => {
+    const image = (await locator.screenshot()).toString('base64');
+    const { data, width, height } = await page.evaluate(async (base64) => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))]));
+      const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+      context.drawImage(bitmap, 0, 0);
+      return { data: [...context.getImageData(0, 0, bitmap.width, bitmap.height).data], width: bitmap.width, height: bitmap.height };
+    }, image);
+    return jsQR(Uint8ClampedArray.from(data), width, height)?.data;
+  };
+  assert.equal(await scan(page.getByRole('img', { name: 'QR code for the camera' })), link);
+  await page.emulateMedia({ media: 'print' });
+  await page.setViewportSize({ width: 595, height: 842 });
+  assert.equal(await scan(page.locator('#poster svg')), link);
+  assert.match(await page.locator('#poster').innerText(), /QR[\s\S]*Scan\. Snap\. Share\./);
+  assert.ok(await page.locator('#poster').evaluate((el) => el.scrollHeight <= innerHeight && el.scrollWidth <= innerWidth), 'poster fits one page');
 });
 
 test('the list follows what guests do, without reloading', async (t) => {
   const party = await newParty({ name: 'Busy' }), page = await openOrganizer(t);
   const row = page.locator(`a[href="#${party.code}"]`);
   await row.getByText('No photos yet').waitFor();
+  await row.getByText(`Code ${party.code}`).waitFor();
   const guest = await open(t, { at: party, name: 'Ana' });
   await shoot(guest, 2);
   await page.getByText('Ana shared 2 photos').waitFor();
@@ -120,17 +133,6 @@ test('editing changes what guests see; photos-only parties have no video switch'
   assert.equal((await manage('GET', '')).parties.find((p) => p.code === party.code).endsAt, before);
 });
 
-test('a new host password is shown once and works', async (t) => {
-  const party = await newParty({ name: 'Lost password' }), page = await openOrganizer(t);
-  await page.locator(`a[href="#${party.code}"]`).click();
-  await btn(page, 'New password').click();
-  await btn(dialog(page), 'New password').click();
-  const password = await dialog(page).locator('.select-all').innerText();
-  await btn(page, 'Done').click();
-  const host = await openHost(t, { at: { ...party, password } });
-  await host.getByText('No photos yet').waitFor();
-});
-
 test('deleting needs the party’s name', async (t) => {
   const party = await newParty({ name: 'Goodbye' }), page = await openOrganizer(t);
   await page.locator(`a[href="#${party.code}"]`).click();
@@ -144,7 +146,7 @@ test('deleting needs the party’s name', async (t) => {
   assert.equal(await page.locator(`a[href="#${party.code}"]`).count(), 0);
 });
 
-test('the organizer can open a party’s photos without its password', async (t) => {
+test('the organizer can open a party’s photos and come back', async (t) => {
   const party = await newParty({ name: 'Peek' }), page = await openOrganizer(t);
   await page.locator(`a[href="#${party.code}"]`).click();
   await page.getByRole('link', { name: 'View photos' }).click();

@@ -2,8 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { open, openHost, btn, mode, party, shoot } from './helpers.mjs';
 
-const tiles = (page) => page.locator('#grid li');
-
 test('a guest’s photo appears on the open dashboard with their name, and can be viewed', async (t) => {
   const host = await openHost(t);
   await host.getByText('No photos yet').waitFor();
@@ -91,22 +89,18 @@ test('photos from before sharing existed stay private', async (t) => {
   assert.ok(!sent.some((u) => u.includes('a'.repeat(32))), sent.join());
 });
 
-test('the dashboard needs the password', async (t) => {
-  const page = await openHost(t, { password: 'wrong' });
-  await page.getByText('That password isn’t right.').waitFor();
-  assert.equal(await tiles(page).count(), 0);
-  await page.getByLabel('Password').fill(party.password);
-  await btn(page, 'Log in').click();
-  await btn(page, 'Log out').click();
-  await page.getByLabel('Password').waitFor();
-  await page.reload();
-  await page.getByLabel('Password').waitFor();
+test('without a party code the dashboard asks for one', async (t) => {
+  const page = await openHost(t, { path: 'host-dashboard/aaaaaaaa' });
+  await page.getByText('There’s no party with this code').waitFor();
+  await page.getByLabel('Party code').fill(party.code);
+  await btn(page, 'Continue').click();
+  await page.getByRole('heading', { name: party.name }).waitFor();
 });
 
 for (const [w, h] of [[320, 568], [844, 390], [1280, 800]]) {
   test(`the dashboard fits at ${w}x${h}`, async (t) => {
     const page = await openHost(t, { viewport: { width: w, height: h } });
-    await btn(page, 'Log out').waitFor();
+    await page.getByRole('heading', { name: party.name }).waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   });
 }

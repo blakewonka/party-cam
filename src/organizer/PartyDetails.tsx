@@ -7,9 +7,9 @@ import { type Activity, type PartyOverview } from '../shared/party.ts';
 import { Modal } from '../ui/Modal.tsx';
 import { formatDate, partyPath } from '../ui/party.tsx';
 import { toast } from '../ui/Toast.tsx';
-import { deleteParty, editParty, resetPassword, setPartyOpen } from './api.ts';
+import { deleteParty, editParty, setPartyOpen } from './api.ts';
 import { CopyRow, GuestInvite, hostLink } from './Invite.tsx';
-import { ActivityList, HostPassword, Offline, StateBadge, Stats } from './OrganizerPage.tsx';
+import { ActivityList, Offline, StateBadge, Stats } from './OrganizerPage.tsx';
 import { PartyForm } from './PartyForm.tsx';
 
 const WHAT = {
@@ -22,8 +22,7 @@ const moment = (at: number) => new Date(at).toLocaleString(undefined, { dateStyl
 interface Props { party: PartyOverview; activity: Activity[]; offline: boolean; refresh: () => Promise<void> }
 
 export function PartyDetails({ party, activity, offline, refresh }: Props) {
-  const [dialog, setDialog] = useState<'edit' | 'close' | 'password' | 'delete' | null>(null);
-  const [password, setPassword] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<'edit' | 'close' | 'delete' | null>(null);
   const [busy, setBusy] = useState(false);
   const { code, state } = party, open = state === 'open';
   const closeDialog = () => setDialog(null);
@@ -49,7 +48,7 @@ export function PartyDetails({ party, activity, offline, refresh }: Props) {
             <h1 className="heading-md break-words">{party.name}</h1>
             <p className="text-sm text-secondary">{formatDate(party.date) || `Created ${moment(party.createdAt)}`}</p>
           </div>
-          <ButtonLink href={partyPath('host-dashboard', code)} color="primary" size="2xl"><Images />View photos</ButtonLink>
+          <ButtonLink href={`${partyPath('host-dashboard', code)}?organizer`} color="primary" size="2xl"><Images />View photos</ButtonLink>
           <Button color="secondary" variant="soft" size="2xl" onClick={() => setDialog('edit')}><EditPencil />Edit</Button>
         </div>
       </header>
@@ -79,10 +78,7 @@ export function PartyDetails({ party, activity, offline, refresh }: Props) {
           <Card title="Invite guests"><GuestInvite party={party} /></Card>
           <Card title="Host access">
             <CopyRow label="Host link" text={hostLink(code)} what="Host link" />
-            <div className="flex flex-wrap items-center gap-3 justify-between">
-              <p className="text-sm text-secondary flex-1 min-w-55 text-pretty">The host logs in with this party’s password. If it’s lost, make a new one.</p>
-              <Button color="secondary" variant="soft" size="xl" onClick={() => setDialog('password')}>New password</Button>
-            </div>
+            <p className="text-sm text-secondary text-pretty">There’s no password: anyone with this link or the party code can see, download and delete this party’s photos.</p>
           </Card>
           <Card title="Delete party">
             <div className="flex flex-wrap items-center gap-3 justify-between">
@@ -97,19 +93,6 @@ export function PartyDetails({ party, activity, offline, refresh }: Props) {
       {dialog === 'edit' && <PartyForm party={party} onClose={closeDialog} onSave={async (settings) => { await editParty(code, settings); await refresh(); closeDialog(); toast('Saved'); }} />}
       {dialog === 'close' && (
         <Question title={`Close ${party.name}?`} text="The camera stops for all guests. You can reopen the party at any time." action="Close party" busy={busy} onClose={closeDialog} onYes={() => run(() => setPartyOpen(code, false), 'The party is closed')} />
-      )}
-      {dialog === 'password' && !password && (
-        <Question title="Make a new host password?" text="The old one stops working, and the host is logged out." action="New password" busy={busy} onClose={closeDialog}
-          onYes={async () => {
-            setBusy(true);
-            try { setPassword((await resetPassword(code)).password); refresh(); } catch (error) { toast((error as Error).message); }
-            setBusy(false);
-          }} />
-      )}
-      {password && (
-        <Modal title="New host password">
-          <div className="grid gap-5"><HostPassword password={password} /><Button color="primary" size="2xl" block onClick={() => { setPassword(null); closeDialog(); }}>Done</Button></div>
-        </Modal>
       )}
       {dialog === 'delete' && <DeleteParty party={party} busy={busy} onClose={closeDialog} onDelete={() => run(async () => { await deleteParty(code, party.name); location.hash = ''; }, `${party.name} was deleted`)} />}
     </>

@@ -8,7 +8,7 @@ const api = (): Plugin => ({
   apply: 'serve',
   async configureServer(server) {
     const [{ createApp, pageFor }, { readConfig }] = await Promise.all([import('./server/app.ts'), import('./server/config.ts')]);
-    const app = await createApp(readConfig());
+    const app = createApp(readConfig());
     server.middlewares.use((req, res, next) => { if (req.url?.startsWith('/api/')) { app.handler(req, res); return; } req.url = pageFor(req.url ?? '/'); next(); });
     server.httpServer?.on('close', app.close);
   },
