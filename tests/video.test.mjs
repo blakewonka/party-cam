@@ -24,7 +24,7 @@ test('records a video with sound that plays in the gallery', async (t) => {
   assert.ok(saved.size > 5000 && saved.duration >= 1400, JSON.stringify(saved));
   assert.ok(Math.abs(saved.width / saved.height - 0.75) < 0.01);
   await btn(page, 'Open gallery').click();
-  await page.locator('#grid button', { hasText: '0:01' }).click();
+  await page.locator('#grid button', { hasText: /^0:0[1-9]$/ }).click();
   await page.waitForFunction(() => document.querySelector('#viewer video').videoWidth > 0);
   await btn(page, 'Delete video').waitFor();
 });

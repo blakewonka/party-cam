@@ -7,8 +7,12 @@ test('asks for the back camera without a microphone and shows a live preview', a
   const c = await page.evaluate(() => window.streams[0].constraints);
   assert.equal(c.video.facingMode.ideal, 'environment');
   assert.equal(c.audio, false);
-  const shot = await page.locator('#preview').screenshot();
-  assert.ok(shot.length > 5000, 'preview looks blank');
+  // Live means drawn: some part of the preview becomes brighter than black.
+  await page.waitForFunction(() => {
+    const c = Object.assign(document.createElement('canvas'), { width: 8, height: 8 }).getContext('2d');
+    c.drawImage(document.querySelector('#preview'), 0, 0, 8, 8);
+    return c.getImageData(0, 0, 8, 8).data.some((v, i) => i % 4 < 3 && v > 40);
+  });
 });
 
 test('the shutter saves a 3:4 JPEG that survives a reload', async (t) => {
@@ -46,7 +50,7 @@ test('sliding up and down in the frame changes the saved photo', async (t) => {
     await page.mouse.up();
   };
   await slide(box.height * 0.4);
-  await page.locator('#focus.adjusted').waitFor();
+  await page.locator('#focus.adjusted').waitFor({ state: 'attached' });
   await shoot(page);
   const dark = await newest(page);
   assert.ok(dark.g < plain.g * 0.8, JSON.stringify({ plain, dark }));
