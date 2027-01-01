@@ -1,16 +1,16 @@
 # party-cam
 
-A camera that runs in the browser: front and back cameras, flash, lenses, color and brightness, and an on-device gallery. Plain HTML, CSS and JavaScript with no build step.
+A photo and video camera that runs in the browser: front and back cameras, flash, pinch to zoom, tap and slide up or down for brightness, automatic color, and an on-device gallery. Plain HTML, CSS and JavaScript with no build step.
 
-Photos are stored in the browser (IndexedDB) on the phone that took them. Nothing is uploaded.
+Photos and videos are stored in the browser (IndexedDB) on the phone that took them. Nothing is uploaded.
 
 ## Run
 
 ```sh
-npm start   # http://localhost:8080
+npm start   # http://localhost:8080/camera
 ```
 
-Browsers only allow camera access over HTTPS or on `localhost`, so testing on a phone needs an HTTPS address. Hosting only needs `index.html`, `styles.css` and `js/`.
+Browsers only allow camera access over HTTPS or on `localhost`, so testing on a phone needs an HTTPS address. The app is at `/camera`; the root address forwards there. Hosting only needs `index.html`, `camera/`, `styles.css` and `js/`.
 
 ## Test
 
@@ -26,13 +26,18 @@ The simulated camera can't prove these. Try them in Safari on iPhone and Chrome 
 
 - [ ] Back and front cameras open, and switching works repeatedly
 - [ ] Back flash fires for the photo and turns off; front flash lights the screen
-- [ ] 13, 24, 35, 50 and 77 show the expected framing (13 is hidden if the browser exposes no ultra-wide)
+- [ ] Pinching in the camera frame zooms smoothly and doesn't zoom the page
+- [ ] Pinching in past 1× uses the ultra-wide (the limit is 1× if the browser exposes none)
 - [ ] Saved photos match the preview, upright, in portrait and landscape
+- [ ] Videos record with sound, match the preview, and play in the gallery and after sharing
 - [ ] The camera resumes after locking the phone or switching apps
 - [ ] Share opens the share sheet, and photos are still there after closing the browser
 
 ## Known limits
 
-- Lens numbers are nominal, because browsers don't report real focal lengths. Without a matching lens or camera zoom, the image is cropped, which lowers its resolution.
+- Tapping focuses on that spot only where the browser allows it; elsewhere the square just marks where brightness is adjusted.
+- Zoom numbers are nominal, because browsers don't report real focal lengths. Without a matching lens or camera zoom, the image is cropped, which lowers its resolution.
+- On phones that expose each lens as a separate camera, the lens changes when the pinch ends, with a brief blink.
 - Photos come from the video stream, so they have less detail than the phone's own camera app.
+- Videos are recorded from the preview at up to 1080 × 1440. They are MP4 where the browser can record it (Safari, recent Chrome), otherwise WebM. Phones that expose each lens separately can't change lens while recording.
 - The browser may delete stored photos, for example when its data is cleared or, in Safari, after about a week without visits.

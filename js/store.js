@@ -1,4 +1,4 @@
-// Photos live in IndexedDB on this device.
+// Photos and videos live in IndexedDB on this device.
 
 let connection;
 

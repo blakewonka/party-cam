@@ -1,4 +1,4 @@
-// Draws a cropped, colour-adjusted video frame with WebGL. The preview and the
+// Draws a cropped, brightness-adjusted video frame with WebGL. The preview and the
 // saved photo use the same code, so they always look alike.
 import { cropRect } from './logic.js';
 
@@ -11,7 +11,7 @@ void main() {
 }`;
 const FRAGMENT = `
 precision mediump float;
-uniform sampler2D frame; uniform vec3 gain; varying vec2 uv;
+uniform sampler2D frame; uniform float gain; varying vec2 uv;
 void main() {
   vec3 linear = pow(texture2D(frame, uv).rgb, vec3(2.2)) * gain;
   gl_FragColor = vec4(pow(min(linear, 1.), vec3(1. / 2.2)), 1.);
@@ -51,7 +51,7 @@ export class Renderer {
   }
 
   /** Draws at the given width, or at full source resolution when it is omitted. */
-  draw(video, { aspect, zoom, warmth, ev, mirror }, width) {
+  draw(video, { aspect, zoom, ev, mirror }, width) {
     const { videoWidth: vw, videoHeight: vh } = video;
     if (!vw || !vh || this.gl.isContextLost()) return false;
     const crop = cropRect(vw, vh, aspect, zoom);
@@ -59,12 +59,11 @@ export class Renderer {
     const h = width ? Math.round(width / aspect) : crop.h;
     if (this.canvas.width !== w || this.canvas.height !== h) Object.assign(this.canvas, { width: w, height: h });
     const { gl, uniforms: u } = this;
-    const light = 2 ** ev;
     gl.viewport(0, 0, w, h);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video);
     gl.uniform4f(u.crop, crop.x / vw, crop.y / vh, crop.w / vw, crop.h / vh);
     gl.uniform1f(u.mirror, mirror ? -1 : 1);
-    gl.uniform3f(u.gain, light * (1 + 0.35 * warmth), light, light * (1 - 0.35 * warmth));
+    gl.uniform1f(u.gain, 2 ** ev);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     return true;
   }

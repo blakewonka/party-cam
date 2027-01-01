@@ -36,7 +36,7 @@ export async function open(t, { init, start = true, viewport = { width: 393, hei
     };
   });
   if (init) await page.addInitScript(init);
-  await page.goto(url);
+  await page.goto(`${url}camera/`);
   if (start) {
     const button = page.getByRole('button', { name: 'Start camera' });
     const live = page.locator('body[data-camera="live"]');
@@ -53,6 +53,18 @@ export async function shoot(page, n = 1) {
     await btn(page, 'Take photo').click();
     await page.locator(`body[data-photos="${before + 1}"]`).waitFor();
   }
+}
+// Real touch input: fingers move from `from` to `to` pixels either side of the preview's centre.
+export async function pinch(page, from, to, fingers = 2) {
+  const box = await page.locator('#preview').boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  const at = (d) => [{ x: x - d, y, id: 0 }, { x: x + d, y, id: 1 }].slice(0, fingers);
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  await send('touchStart', at(from));
+  for (let i = 1; i <= 10; i++) await send('touchMove', at(from + (to - from) * i / 10));
+  await send('touchEnd', []);
+  await cdp.detach();
 }
 // Mean colour and size of the newest saved photo.
 export const newest = (page) => page.evaluate(async () => {

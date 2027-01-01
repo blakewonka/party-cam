@@ -4,9 +4,8 @@ import { open, btn, shoot } from './helpers.mjs';
 
 test('the timer delays the photo and a second tap cancels it', async (t) => {
   const page = await open(t);
-  await btn(page, 'Camera options').click();
-  await page.getByRole('radio', { name: '3 s' }).check({ force: true });
-  await btn(page, 'Camera options').click();
+  await btn(page, 'Timer off').click();
+  await btn(page, 'Timer 3 seconds').waitFor();
   await btn(page, 'Take photo').click();
   await btn(page, 'Cancel timer').click();
   await page.waitForTimeout(3300);
@@ -47,4 +46,14 @@ test('full storage keeps the photo available to download', async (t) => {
   await btn(page, 'Download').click();
   assert.match((await download).suggestedFilename(), /^party-cam-.*\.jpg$/);
   assert.equal(await page.locator('body').getAttribute('data-photos'), '0');
+});
+
+test('/camera opens the app, and the root address forwards there', async (t) => {
+  const page = await open(t, { start: false });
+  const { origin } = new URL(page.url());
+  for (const path of ['/camera', '/']) {
+    await page.goto(origin + path);
+    await page.waitForURL(`${origin}/camera/`);
+    await page.locator('#shutter').waitFor();
+  }
 });

@@ -5,6 +5,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class Camera {
   #request = 0;
+  #settings = {}; // zoom, light and focus asked for so far
   track = null;
   facing = 'environment';
   mainId = null;
@@ -25,6 +26,7 @@ export class Camera {
     if (request !== this.#request) { track.stop(); return false; }
 
     this.track = track;
+    this.#settings = {};
     track.addEventListener('ended', () => { if (this.track === track) { this.stop(); this.onEnded(); } });
     this.video.srcObject = stream;
     try {
@@ -33,6 +35,7 @@ export class Camera {
       if (request !== this.#request) return false;
       throw error;
     }
+    await this.#autoColor(track);
     const devices = await this.devices();
     if (request !== this.#request) return false;
     if (!lens) {
@@ -43,6 +46,13 @@ export class Camera {
       this.mainId = settings.deviceId;
     }
     return true;
+  }
+
+  /** Cameras normally balance color themselves; this fixes one left on a manual setting. */
+  async #autoColor(track) {
+    if (!track.getCapabilities?.().whiteBalanceMode?.includes?.('continuous')) return;
+    if (track.getSettings().whiteBalanceMode === 'continuous') return;
+    await this.#apply({ whiteBalanceMode: 'continuous' }).catch(() => {});
   }
 
   /** Opens the camera facing the other way. */
@@ -69,19 +79,48 @@ export class Camera {
 
   get capabilities() { return this.track?.getCapabilities?.() ?? {}; }
 
+  /** Constraints replace earlier ones, so everything asked for so far is sent each time. */
+  async #apply(change) {
+    const before = this.#settings;
+    const settings = { ...before, ...change };
+    for (const key of Object.keys(settings)) if (settings[key] === undefined) delete settings[key];
+    this.#settings = settings;
+    try {
+      await this.track?.applyConstraints({ advanced: [settings] });
+    } catch (error) {
+      if (this.#settings === settings) this.#settings = before;
+      throw error;
+    }
+  }
+
+  async torch(on) {
+    try { await this.#apply({ torch: on }); } catch { /* the light just stays as it is */ }
+  }
+
   async zoom(value) {
-    try { await this.track?.applyConstraints({ advanced: [{ zoom: value }] }); return true; } catch { return false; }
+    try { await this.#apply({ zoom: value }); return true; } catch { return false; }
+  }
+
+  /**
+   * Focuses on a point (0–1 across the video), or goes back to automatic without one.
+   * Few browsers allow this; elsewhere it does nothing.
+   */
+  async focus(point) {
+    const modes = this.capabilities.focusMode;
+    if (!modes?.includes?.('single-shot') || !modes.includes('continuous')) return;
+    if (!navigator.mediaDevices.getSupportedConstraints().pointsOfInterest) return;
+    const focus = point ? { pointsOfInterest: [point], focusMode: 'single-shot' } : { pointsOfInterest: undefined, focusMode: 'continuous' };
+    await this.#apply(focus).catch(() => {});
   }
 
   /** Runs `take` with the back light on, always turning it off again. */
   async withTorch(take) {
-    const track = this.track;
     try {
-      await track.applyConstraints({ advanced: [{ torch: true }] });
+      await this.#apply({ torch: true });
       await wait(450); // let auto-exposure settle
       return await take();
     } finally {
-      await track.applyConstraints({ advanced: [{ torch: false }] }).catch(() => {});
+      await this.torch(false);
     }
   }
 }

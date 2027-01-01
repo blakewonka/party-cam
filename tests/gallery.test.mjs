@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { open, btn, shoot } from './helpers.mjs';
 
-test('the gallery shows three square columns, newest first, and filters by camera', async (t) => {
+test('the gallery shows three square columns, newest first', async (t) => {
   const page = await open(t);
   await shoot(page, 3);
   await btn(page, 'Switch to front camera').click();
@@ -16,8 +16,6 @@ test('the gallery shows three square columns, newest first, and filters by camer
   assert.equal(a.top, c.top);
   assert.ok(d.top > a.top);
   assert.ok(Math.abs(a.width - a.height) < 1);
-  await page.getByRole('combobox').selectOption('user');
-  assert.equal(await tiles.count(), 1);
   await btn(page, 'Back to camera').click();
   await btn(page, 'Take photo').waitFor();
 });
@@ -50,13 +48,10 @@ test('a photo opens full screen and can be deleted', async (t) => {
   await page.getByText('No photos yet').waitFor();
 });
 
-test('settings show storage used and delete everything', async (t) => {
+test('the back button returns to the camera', async (t) => {
   const page = await open(t);
-  await shoot(page, 2);
   await btn(page, 'Open gallery').click();
-  await btn(page, 'Settings').click();
-  await page.getByText(/2 photos, [\d.]+ [KM]B/).waitFor();
-  await btn(page, 'Delete all photos').click();
-  await btn(page, 'Delete').click();
-  await page.locator('body[data-photos="0"]').waitFor();
+  await btn(page, 'Back').click();
+  await btn(page, 'Take photo').waitFor();
+  assert.equal(await page.locator('#gallery').isVisible(), false);
 });
